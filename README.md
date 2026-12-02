@@ -4,7 +4,7 @@ Desktop look for 02_OS. The 02-OS icon pack and the glassmorphic dock, wallpaper
 
 | Variant | Chrome and layout |
 | --- | --- |
-| `01` | Buttons on the right, bottom dock, square corners, Super+arrows tile |
+| `01` | Buttons on the right, bottom dock, square corners, Pop Shell tiling (`Super+Y`) |
 | `02` | Buttons on the left, centered autohiding dock, round corners |
 | `03` | Buttons on the right, left dock, modest corners |
 

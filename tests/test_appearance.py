@@ -69,6 +69,50 @@ class DconfTests(unittest.TestCase):
             ["<Super>q", "<Alt>F4"],
         )
 
+    def test_merged_variant_dock_autohide_and_pop_shell_keybindings(self):
+        for variant in ("01", "02", "03"):
+            with self.subTest(variant=variant):
+                merged = configparser.ConfigParser(interpolation=None)
+                merged.read([BASE / "dconf/00-02os", ROOT / variant / "dconf"], encoding="utf-8")
+                dock = merged["org/gnome/shell/extensions/dash-to-dock"]
+                if dock.get("autohide") == "true":
+                    self.assertEqual(
+                        dock.get("dock-fixed"),
+                        "false",
+                        f"variant {variant} sets autohide=true without dock-fixed=false",
+                    )
+                wm = merged["org/gnome/desktop/wm/keybindings"]
+                pop = merged["org/gnome/shell/extensions/pop-shell"]
+                wm_bindings = {
+                    k: ast.literal_eval(re.sub(r"^@as\s+", "", v))
+                    for k, v in wm.items()
+                }
+                pop_bindings = {
+                    k: ast.literal_eval(re.sub(r"^@as\s+", "", v))
+                    for k, v in pop.items()
+                    if v.startswith("[")
+                }
+                # Ensure no WM keybinding steals Pop Shell focus keys or duplicates another WM binding.
+                seen_wm = {}
+                for key, accels in wm_bindings.items():
+                    for accel in accels:
+                        self.assertNotIn(
+                            accel,
+                            seen_wm,
+                            f"variant {variant} duplicate WM binding {accel}: {seen_wm.get(accel)} vs {key}",
+                        )
+                        seen_wm[accel] = key
+                for pop_key in ("focus-left", "focus-right", "focus-up", "focus-down"):
+                    if pop_key in pop_bindings:
+                        for accel in pop_bindings[pop_key]:
+                            self.assertNotIn(
+                                accel,
+                                seen_wm,
+                                f"variant {variant} WM {seen_wm.get(accel)} collides with pop-shell {pop_key} ({accel})",
+                            )
+                self.assertEqual(wm_bindings.get("toggle-maximized"), ["<Super>m"])
+                self.assertEqual(wm_bindings.get("minimize"), ["<Super>comma"])
+
     def test_base_00_02os_defaults_and_shortcuts(self):
         cfg = configparser.ConfigParser(interpolation=None)
         cfg.read(BASE / "dconf/00-02os", encoding="utf-8")
@@ -194,6 +238,18 @@ class ApplyScriptTests(unittest.TestCase):
         self.assertIn("AIROOTFS", res.stderr)
         res_bad = subprocess.run([str(APPLY), "04", "/tmp"], capture_output=True, text=True, check=False)
         self.assertNotEqual(res_bad.returncode, 0)
+        with tempfile.TemporaryDirectory(prefix="02os-app-cli-") as tmp:
+            res_conflict = subprocess.run(
+                [str(APPLY), "--variant", "02", "03", tmp],
+                capture_output=True, text=True, check=False,
+            )
+            self.assertNotEqual(res_conflict.returncode, 0)
+        res_base_overwrite = subprocess.run(
+            [str(APPLY), "02", str(ROOT / "base")],
+            capture_output=True, text=True, check=False,
+        )
+        self.assertNotEqual(res_base_overwrite.returncode, 0)
+        self.assertIn("Refusing to install into source directory", res_base_overwrite.stderr)
 
     def test_apply_all_variants_and_env_form(self):
         cases = [
