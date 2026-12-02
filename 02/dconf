@@ -3,10 +3,9 @@ button-layout='close,minimize,maximize:'
 
 [org/gnome/desktop/wm/keybindings]
 close=['<Super>q', '<Alt>F4']
-minimize=['<Super>m']
-toggle-maximized=['<Super>Up']
+minimize=['<Super>comma']
 maximize=@as []
-unmaximize=['<Super>Down']
+unmaximize=@as []
 
 [org/gnome/mutter/keybindings]
 toggle-tiled-left=@as []
@@ -14,6 +13,7 @@ toggle-tiled-right=@as []
 
 [org/gnome/shell/extensions/dash-to-dock]
 dock-position='BOTTOM'
+dock-fixed=false
 extend-height=false
 autohide=true
 dash-max-icon-size=56

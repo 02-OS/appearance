@@ -83,6 +83,10 @@ else
       dest="${positional[0]}"
       ;;
     2)
+      if [[ "${variant_set}" == true ]]; then
+        usage
+        exit 1
+      fi
       variant="${positional[0]}"
       dest="${positional[1]}"
       ;;
@@ -104,7 +108,7 @@ if [[ -z "${dest}" || ! -d "${dest}" ]]; then
 fi
 
 dest_abs="$(cd "${dest}" && pwd)"
-if [[ "${dest_abs}" == "${root}" || "${dest_abs}" == "${root}/01" || "${dest_abs}" == "${root}/02" || "${dest_abs}" == "${root}/03" ]]; then
+if [[ "${dest_abs}" == "${root}" || "${dest_abs}" == "${root}/"* ]]; then
   echo "Refusing to install into source directory: ${dest_abs}" >&2
   exit 1
 fi

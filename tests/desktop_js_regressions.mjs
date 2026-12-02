@@ -290,4 +290,18 @@ assertEntities();
 await assertLauncherService();
 await assertCompizFixes();
 await assertFlourishFixes();
+
+// Pop Shell launcher feedback row & panel indicator guards
+const launcherSrc = readFileSync(join(pop, 'launcher.js'), 'utf8');
+assert.match(launcherSrc, /append_search_option\(button,\s*\{\s*feedback:\s*true\s*\}\)/);
+assert.match(launcherSrc, /this\.complete\s*=\s*\(\)\s*=>\s*\{[\s\S]*?!option\.result\.feedback/);
+assert.match(launcherSrc, /this\.quit\s*=\s*\(id\)\s*=>\s*\{[\s\S]*?!option\.result\.feedback/);
+assert.match(launcherSrc, /this\.copy\s*=\s*\(id\)\s*=>\s*\{[\s\S]*?option\.result\.feedback/);
+const searchSrc = readFileSync(join(pop, 'search.js'), 'utf8');
+assert.match(searchSrc, /Super\+A opens the app grid/);
+assert.match(searchSrc, /if\s*\(feedback\)\s*\{[\s\S]*?shortcut\.hide\(\)/);
+const panelSrc = readFileSync(join(pop, 'panel_settings.js'), 'utf8');
+assert.match(panelSrc, /Window Tiling: Off/);
+assert.doesNotMatch(panelSrc, /support\.system76\.com/);
+
 console.log('appearance js regressions ok');

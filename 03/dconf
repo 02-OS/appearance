@@ -3,10 +3,9 @@ button-layout='appmenu:minimize,maximize,close'
 
 [org/gnome/desktop/wm/keybindings]
 close=['<Alt>F4']
-minimize=['<Super>h']
-toggle-maximized=['<Super>Up']
+minimize=['<Super>comma']
 maximize=@as []
-unmaximize=['<Super>Down']
+unmaximize=@as []
 
 [org/gnome/mutter/keybindings]
 toggle-tiled-left=@as []
