@@ -141,27 +141,37 @@ cp -a "${root}/base/dconf/gdm-00-02os-branding" "${dest}/etc/dconf/db/gdm.d/00-0
 cp -a "${root}/${variant}/dconf" "${dest}/etc/dconf/db/local.d/10-variant"
 
 rm -rf "${dest}/usr/share/02os/appearance"
-mkdir -p "${dest}/usr/share/02os/appearance/${variant}" \
+mkdir -p "${dest}/usr/share/02os/appearance" \
   "${dest}/usr/share/gnome-shell/theme/02os" \
   "${dest}/usr/share/gnome-shell/extensions/02-shell-theme@02os" \
   "${dest}/etc/skel/.config/gtk-3.0" \
   "${dest}/etc/skel/.config/gtk-4.0" \
   "${dest}/etc/skel/.config/gnome-shell" \
-  "${dest}/etc/02os"
+  "${dest}/etc/02os" \
+  "${dest}/usr/local/bin" \
+  "${dest}/usr/share/applications"
 
 cp -a "${root}/base/gtk-window-controls.css" "${dest}/usr/share/02os/appearance/gtk-window-controls.css"
-cp -a "${root}/base/gtk-window-controls.css" "${dest}/usr/share/02os/appearance/${variant}/gtk-window-controls.css"
+for preset in 01 02 03; do
+  mkdir -p "${dest}/usr/share/02os/appearance/${preset}"
+  cp -a "${root}/base/gtk-window-controls.css" "${dest}/usr/share/02os/appearance/${preset}/gtk-window-controls.css"
+  cp -a "${root}/${preset}/dconf" "${dest}/usr/share/02os/appearance/${preset}/dconf"
+  cp -a "${root}/${preset}/gtk.css" "${dest}/usr/share/02os/appearance/${preset}/gtk.css"
+  cp -a "${root}/${preset}/shell.css" "${dest}/usr/share/02os/appearance/${preset}/shell.css"
+done
+
 cp -a "${root}/base/gtk-window-controls.css" "${dest}/etc/skel/.config/gtk-3.0/gtk-window-controls.css"
 cp -a "${root}/base/gtk-window-controls.css" "${dest}/etc/skel/.config/gtk-4.0/gtk-window-controls.css"
 
-cp -a "${root}/${variant}/gtk.css" "${dest}/usr/share/02os/appearance/${variant}/gtk.css"
 cp -a "${root}/${variant}/gtk.css" "${dest}/etc/skel/.config/gtk-3.0/gtk.css"
 cp -a "${root}/${variant}/gtk.css" "${dest}/etc/skel/.config/gtk-4.0/gtk.css"
 
-cp -a "${root}/${variant}/shell.css" "${dest}/usr/share/02os/appearance/${variant}/shell.css"
 cp -a "${root}/${variant}/shell.css" "${dest}/usr/share/gnome-shell/theme/02os/gnome-shell.css"
 cp -a "${root}/${variant}/shell.css" "${dest}/usr/share/gnome-shell/extensions/02-shell-theme@02os/stylesheet.css"
 cp -a "${root}/${variant}/shell.css" "${dest}/etc/skel/.config/gnome-shell/gnome-shell.css"
+
+install -Dm755 "${root}/app/02os-appearance" "${dest}/usr/local/bin/02os-appearance"
+install -Dm644 "${root}/app/02os-appearance.desktop" "${dest}/usr/share/applications/02os-appearance.desktop"
 
 printf '%s\n' "${variant}" > "${dest}/etc/02os/appearance"
 

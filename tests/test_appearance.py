@@ -423,5 +423,102 @@ class JsAndProvenanceTests(unittest.TestCase):
         self.assertIn("GNOME Shell 51", motion_doc)
 
 
+class AppearanceAppTests(unittest.TestCase):
+    def test_all_variants_default_to_right_window_buttons(self):
+        for variant in ("01", "02", "03"):
+            cfg = configparser.ConfigParser(interpolation=None)
+            cfg.read(ROOT / variant / "dconf", encoding="utf-8")
+            self.assertEqual(
+                cfg["org/gnome/desktop/wm/preferences"]["button-layout"],
+                "'appmenu:minimize,maximize,close'",
+                f"variant {variant} should place window controls on the right by default",
+            )
+            dock = cfg["org/gnome/shell/extensions/dash-to-dock"]
+            self.assertIn("dock-fixed", dock, f"variant {variant} must explicitly declare dock-fixed")
+
+    def test_apply_installs_all_three_presets_and_desktop_app(self):
+        with tempfile.TemporaryDirectory(prefix="02os-app-gui-") as tmp:
+            dest = Path(tmp)
+            res = subprocess.run([str(APPLY), "02", str(dest)], capture_output=True, text=True, check=False)
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            for preset in ("01", "02", "03"):
+                for fname in ("dconf", "gtk.css", "shell.css", "gtk-window-controls.css"):
+                    self.assertTrue(
+                        (dest / "usr/share/02os/appearance" / preset / fname).is_file(),
+                        f"missing {preset}/{fname}",
+                    )
+            app_bin = dest / "usr/local/bin/02os-appearance"
+            desktop = dest / "usr/share/applications/02os-appearance.desktop"
+            self.assertTrue(app_bin.is_file() and os.access(app_bin, os.X_OK))
+            self.assertTrue(desktop.is_file())
+            desktop_text = desktop.read_text(encoding="utf-8")
+            self.assertIn("Name=02 Appearance", desktop_text)
+            self.assertIn("Exec=/usr/local/bin/02os-appearance", desktop_text)
+
+            # Live headless switch preserves user bookmarks and switches CSS across 01, 02, 03.
+            user_cfg = dest / "home-cfg"
+            bookmarks = user_cfg / "gtk-3.0/bookmarks"
+            bookmarks.parent.mkdir(parents=True)
+            bookmarks.write_text("file:///home/user/Projects\n", encoding="utf-8")
+            for preset in ("01", "03", "02"):
+                run = subprocess.run(
+                    [
+                        sys.executable, str(app_bin),
+                        "--apply", preset,
+                        "--no-gsettings",
+                        "--data-dir", str(dest / "usr/share/02os/appearance"),
+                        "--config-dir", str(user_cfg),
+                    ],
+                    capture_output=True, text=True, check=False,
+                )
+                self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+                self.assertEqual((user_cfg / "02os/appearance").read_text(encoding="utf-8").strip(), preset)
+                self.assertEqual(
+                    (user_cfg / "gtk-4.0/gtk.css").read_text(encoding="utf-8"),
+                    (ROOT / preset / "gtk.css").read_text(encoding="utf-8"),
+                )
+                self.assertEqual(
+                    (user_cfg / "gnome-shell/gnome-shell.css").read_text(encoding="utf-8"),
+                    (ROOT / preset / "shell.css").read_text(encoding="utf-8"),
+                )
+            self.assertEqual(bookmarks.read_text(encoding="utf-8"), "file:///home/user/Projects\n")
+
+    def test_no_third_party_os_brand_names_and_valid_gtk4_css(self):
+        app_path = ROOT / "app/02os-appearance"
+        desktop_path = ROOT / "app/02os-appearance.desktop"
+        readme_path = ROOT / "README.md"
+        forbidden = re.compile(r"\b(microsoft windows|macos|mac os|os x|ubuntu)\b", re.IGNORECASE)
+        for path in (app_path, desktop_path, readme_path):
+            text = path.read_text(encoding="utf-8")
+            self.assertIsNone(forbidden.search(text), f"forbidden OS brand name in {path.name}")
+        # Validate Python syntax and APP_CSS against real GTK 4 if installed.
+        ast.parse(app_path.read_text(encoding="utf-8"))
+        import importlib.machinery
+        loader = importlib.machinery.SourceFileLoader("o2os_appearance_test", str(app_path))
+        spec = importlib.util.spec_from_loader("o2os_appearance_test", loader)
+        mod = importlib.util.module_from_spec(spec)
+        loader.exec_module(mod)
+        self.assertEqual(mod.button_side_from_layout("appmenu:minimize,maximize,close"), "right")
+        self.assertEqual(mod.button_side_from_layout("close,minimize,maximize:"), "left")
+        check_css = subprocess.run(
+            [
+                sys.executable, "-c",
+                (
+                    "import importlib.machinery, importlib.util, gi; gi.require_version('Gtk', '4.0'); "
+                    "from gi.repository import Gtk; "
+                    f"loader = importlib.machinery.SourceFileLoader('m', {str(app_path)!r}); "
+                    "spec = importlib.util.spec_from_loader('m', loader); "
+                    "m = importlib.util.module_from_spec(spec); loader.exec_module(m); "
+                    "errs = []; p = Gtk.CssProvider(); "
+                    "p.connect('parsing-error', lambda _p, _s, err: errs.append(err.message)); "
+                    "p.load_from_string(m.APP_CSS); assert not errs, errs"
+                ),
+            ],
+            capture_output=True, text=True, check=False,
+        )
+        if "ValueError: Namespace Gtk not available" not in check_css.stderr:
+            self.assertEqual(check_css.returncode, 0, check_css.stdout + check_css.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()
