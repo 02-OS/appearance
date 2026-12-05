@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -15,6 +15,12 @@ import {
     settings_for_effect,
     DEFAULT_SPEEDUP_FACTOR,
 } from '../base/extensions/compiz-windows-effect@hermes83.github.com/settings_data.js';
+
+import {
+    SNAP_LAYOUTS,
+    computeZoneRect,
+    isInTopTrigger,
+} from '../base/extensions/02-snap-layout@02os/layouts.js';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const pop = join(root, 'base/extensions/pop-shell@system76.com');
@@ -285,11 +291,185 @@ async function assertFlourishFixes() {
     decorations.dispose();
 }
 
+function assertSnapLayouts() {
+    assert.equal(SNAP_LAYOUTS.length, 6);
+    const ids = SNAP_LAYOUTS.map(l => l.id);
+    assert.deepEqual(ids, ['halves', 'wide-left', 'thirds', 'main-stack', 'quarters', 'center-focus']);
+
+    const area = { x: 0, y: 32, width: 1920, height: 1048 };
+    for (const layout of SNAP_LAYOUTS) {
+        // Fractional zone areas sum cleanly to 1.0
+        const totalFrac = layout.zones.reduce((acc, z) => acc + z.w * z.h, 0);
+        assert.ok(Math.abs(totalFrac - 1.0) < 1e-6, `${layout.id} area sum ${totalFrac}`);
+
+        // Zero-gap pixel areas tile the entire workArea with zero overlap
+        let zeroGapPixels = 0;
+        for (const z of layout.zones) {
+            const r = computeZoneRect(area, z, 0);
+            assert.ok(Number.isInteger(r.x) && Number.isInteger(r.y));
+            assert.ok(Number.isInteger(r.width) && Number.isInteger(r.height));
+            assert.ok(r.x >= area.x && r.y >= area.y);
+            assert.ok(r.x + r.width <= area.x + area.width);
+            assert.ok(r.y + r.height <= area.y + area.height);
+            assert.ok(r.width > 0 && r.height > 0);
+            zeroGapPixels += r.width * r.height;
+        }
+        assert.equal(zeroGapPixels, area.width * area.height, `${layout.id} zero-gap sum`);
+
+        // Positive gap respects outer & inner gaps and never goes negative
+        for (const gap of [6, 12, 24]) {
+            for (const z of layout.zones) {
+                const r = computeZoneRect(area, z, gap);
+                assert.ok(r.width > 0 && r.height > 0, `${layout.id}/${z.id} gap=${gap}`);
+                assert.ok(r.x >= area.x + gap);
+                assert.ok(r.y >= area.y + gap);
+                assert.ok(r.x + r.width <= area.x + area.width - gap);
+                assert.ok(r.y + r.height <= area.y + area.height - gap);
+            }
+        }
+
+        // Tiny / empty workArea never yields negative bounds
+        for (const tiny of [
+            { x: 10, y: 20, width: 0, height: 0 },
+            { x: 10, y: 20, width: 4, height: 4 },
+            { x: 0, y: 0, width: 15, height: 10 },
+        ]) {
+            for (const z of layout.zones) {
+                const r = computeZoneRect(tiny, z, 24);
+                assert.ok(r.width >= 0 && r.height >= 0, `negative size on tiny area for ${layout.id}`);
+            }
+        }
+    }
+
+    // Exact inner gap between adjacent halves
+    const halves = SNAP_LAYOUTS[0].zones;
+    const left = computeZoneRect({ x: 100, y: 40, width: 1000, height: 800 }, halves[0], 7);
+    const right = computeZoneRect({ x: 100, y: 40, width: 1000, height: 800 }, halves[1], 7);
+    assert.equal(left.x, 107);
+    assert.equal(right.x - (left.x + left.width), 7);
+    assert.equal(1100 - (right.x + right.width), 7);
+
+    // Top-center trigger check (middle 60% width)
+    const mon = { x: 0, y: 0, width: 1000, height: 800 };
+    assert.equal(isInTopTrigger(500, 40, mon, 32, 44), true);
+    assert.equal(isInTopTrigger(199, 10, mon, 32, 44), false);
+    assert.equal(isInTopTrigger(801, 10, mon, 32, 44), false);
+    assert.equal(isInTopTrigger(500, 77, mon, 32, 44), false);
+    assert.equal(isInTopTrigger(500, 44, mon, 0, 44), true);
+}
+
+async function assert02OsStatusExtensions() {
+    const extBase = join(root, '..', '02_OS', 'profile/airootfs/usr/share/gnome-shell/extensions');
+    const agentPath = join(extBase, '02-agent-status@02os', 'extension.js');
+    const indexPath = join(extBase, '02-index-phase@02os', 'extension.js');
+    if (!existsSync(agentPath) || !existsSync(indexPath))
+        return;
+
+    const stripShellImports = (src) => src
+        .replace(/^import .*? from '(?:gi:\/\/|resource:\/\/\/).*?';\n/gm, '')
+        .replace(/^/, [
+            'const Clutter = { Orientation: { VERTICAL: 1 }, ActorAlign: { CENTER: 2 } };',
+            'const GLib = { get_real_time: () => 1234567890, PRIORITY_DEFAULT: 0, SOURCE_CONTINUE: true };',
+            'const Gio = {};',
+            'const St = {};',
+            'const Main = {};',
+            'const PanelMenu = {};',
+            'const PopupMenu = {};',
+            'class Extension {}',
+            '',
+        ].join('\n'));
+
+    const agentSrc = stripShellImports(readFileSync(agentPath, 'utf8'));
+    const agentMod = await import('data:text/javascript;base64,' + Buffer.from(agentSrc).toString('base64'));
+
+    const hashA = 'a'.repeat(64);
+    const sample = {
+        index_phase: 'indexing',
+        watched_count: 3,
+        approvals: [
+            { id: '1', command_id: 'cmd-1', repo_path: '/tmp/repo', args_hash: hashA, decision: 'pending' },
+            { id: '2', command_id: 'cmd-2', repo_path: '/tmp/repo', args_hash: 'b'.repeat(64), decision: 'allow' },
+        ],
+    };
+    assert.equal(agentMod.pendingApprovalCount(sample.approvals), 1);
+    assert.equal(agentMod.matchingApproval(sample.approvals, hashA.toUpperCase())?.id, '1');
+    assert.equal(agentMod.matchingApproval(sample.approvals, 'short'), null);
+    const payload = agentMod.buildDecidePayload(sample.approvals[0], 'allow', hashA);
+    assert.equal(payload.method, 'daemon/decide');
+    assert.equal(payload.params.confirmed_hash, hashA);
+
+    const compactPending = agentMod.formatStatusIndicator(sample, true);
+    assert.equal(compactPending.compact, true);
+    assert.equal(compactPending.label, '02');
+    assert.equal(compactPending.dotClass, 'o2-phase-indexing');
+    assert.equal(compactPending.dotColor, '#38bdf8');
+    assert.equal(compactPending.showPending, true);
+    assert.equal(compactPending.pendingText, '1');
+
+    const compactIdle = agentMod.formatStatusIndicator({ index_phase: 'complete', watched_count: 2, approvals: [] }, true);
+    assert.equal(compactIdle.dotClass, 'o2-phase-complete');
+    assert.equal(compactIdle.dotColor, '#34d399');
+    assert.equal(compactIdle.showPending, false);
+    assert.equal(compactIdle.pendingText, '');
+
+    const compactStale = agentMod.formatStatusIndicator({ index_phase: 'stale', watched_count: 1, approvals: [] }, true);
+    assert.equal(compactStale.dotClass, 'o2-phase-stale');
+    assert.equal(compactStale.dotColor, '#fbbf24');
+
+    const compactUnknown = agentMod.formatStatusIndicator({ index_phase: 'weird', watched_count: 0, approvals: [] }, true);
+    assert.equal(compactUnknown.dotClass, 'o2-phase-idle');
+    assert.equal(compactUnknown.dotColor, '#94a3b8');
+
+    const verbose = agentMod.formatStatusIndicator(sample, false);
+    assert.equal(verbose.compact, false);
+    assert.equal(verbose.label, '02 agent: indexing · 3 repos · 2 approvals · [1 pending]');
+
+    const verboseClean = agentMod.formatStatusIndicator({ index_phase: 'idle', watched_count: 0, approvals: [] }, false);
+    assert.equal(verboseClean.label, '02 agent: idle · 0 repos · 0 approvals');
+
+    const indexSrc = stripShellImports(readFileSync(indexPath, 'utf8'));
+    const indexMod = await import('data:text/javascript;base64,' + Buffer.from(indexSrc).toString('base64'));
+    assert.equal(indexMod.phaseFromText('indexing\n'), 'indexing');
+    assert.equal(indexMod.phaseFromText('complete'), 'complete');
+    assert.equal(indexMod.phaseFromText('stale'), 'stale');
+    assert.equal(indexMod.phaseFromText('unknown-phase'), 'idle');
+    assert.equal(indexMod.phaseFromText(null), 'idle');
+}
+
+function assertNewShellExtensionGuards() {
+    const themeSrc = readFileSync(join(root, 'base/extensions/02-shell-theme@02os/extension.js'), 'utf8');
+    assert.match(themeSrc, /mkdir_with_parents/);
+    assert.match(themeSrc, /monitor_file/);
+    assert.match(themeSrc, /monitor_directory/);
+    assert.match(themeSrc, /new St\.Theme\(/);
+    assert.match(themeSrc, /o2os-light/);
+    assert.match(themeSrc, /o2os-bar-frosted/);
+
+    const layoutSrc = readFileSync(join(root, 'base/extensions/02-panel-layout@02os/extension.js'), 'utf8');
+    assert.match(layoutSrc, /xyz\.o2os\.DesktopControl/);
+    assert.match(layoutSrc, /SetAutoTiling/);
+    assert.match(layoutSrc, /GetAutoTiling/);
+    assert.match(layoutSrc, /ReloadShellTheme/);
+    assert.match(layoutSrc, /unified-bottom/);
+    assert.match(layoutSrc, /dashtodockContainer/);
+    assert.match(layoutSrc, /St\.Side\.BOTTOM/);
+
+    const snapSrc = readFileSync(join(root, 'base/extensions/02-snap-layout@02os/extension.js'), 'utf8');
+    assert.match(snapSrc, /grab-op-begin/);
+    assert.match(snapSrc, /grab-op-end/);
+    assert.match(snapSrc, /open-snap-picker/);
+    assert.match(snapSrc, /tiling-handoff/);
+    assert.match(snapSrc, /removeKeybinding/);
+}
+
 assertFloatLiterals();
 assertEntities();
 await assertLauncherService();
 await assertCompizFixes();
 await assertFlourishFixes();
+assertSnapLayouts();
+await assert02OsStatusExtensions();
+assertNewShellExtensionGuards();
 
 // Pop Shell launcher feedback row & panel indicator guards
 const launcherSrc = readFileSync(join(pop, 'launcher.js'), 'utf8');

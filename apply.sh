@@ -134,9 +134,15 @@ mkdir -p "${dest}/etc/dconf/profile" "${dest}/etc/dconf/db/local.d" "${dest}/etc
 cp -a "${root}/base/dconf/profile/user" "${dest}/etc/dconf/profile/user"
 cp -a "${root}/base/dconf/profile/gdm" "${dest}/etc/dconf/profile/gdm"
 cp -a "${root}/base/dconf/00-02os" "${dest}/etc/dconf/db/local.d/00-02os"
-if ! grep -q "'02-shell-theme@02os'" "${dest}/etc/dconf/db/local.d/00-02os"; then
-  sed -i -E "s|^(enabled-extensions=\[.*)\]$|\1,'02-shell-theme@02os']|" "${dest}/etc/dconf/db/local.d/00-02os"
-fi
+for ext_uuid in 02-shell-theme@02os 02-panel-layout@02os 02-snap-layout@02os; do
+  if [[ ! -d "${dest}/usr/share/gnome-shell/extensions/${ext_uuid}" ]]; then
+    echo "Missing required extension after copy: ${ext_uuid}" >&2
+    exit 1
+  fi
+  if ! grep -q "'${ext_uuid}'" "${dest}/etc/dconf/db/local.d/00-02os"; then
+    sed -i -E "s|^(enabled-extensions=\[.*)\]$|\1,'${ext_uuid}']|" "${dest}/etc/dconf/db/local.d/00-02os"
+  fi
+done
 cp -a "${root}/base/dconf/gdm-00-02os-branding" "${dest}/etc/dconf/db/gdm.d/00-02os-branding"
 cp -a "${root}/${variant}/dconf" "${dest}/etc/dconf/db/local.d/10-variant"
 

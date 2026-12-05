@@ -125,8 +125,15 @@ class DconfTests(unittest.TestCase):
             "compiz-windows-effect@hermes83.github.com",
             "02-index-phase@02os",
             "02-agent-status@02os",
+            "02-shell-theme@02os",
+            "02-panel-layout@02os",
+            "02-snap-layout@02os",
         ):
             self.assertIn(uuid, enabled)
+        dock = cfg["org/gnome/shell/extensions/dash-to-dock"]
+        self.assertEqual(dock["apply-custom-theme"], "false")
+        self.assertEqual(dock["custom-background-color"], "true")
+        self.assertEqual(dock["customize-alphas"], "true")
         self.assertEqual(
             ast.literal_eval(cfg["org/gnome/shell/extensions/pop-shell"]["toggle-floating"]),
             ["<Super>g"],
@@ -228,6 +235,55 @@ class CssTests(unittest.TestCase):
             self.assertNotIn("min-width:", css)
             self.assertNotIn("min-height:", css)
 
+    def test_shell_css_rich_and_st_safe(self):
+        for variant, expected_radius in (("01", "border-radius: 2px;"), ("02", "border-radius: 14px;"), ("03", "border-radius: 8px;")):
+            with self.subTest(variant=variant):
+                css = (ROOT / variant / "shell.css").read_text(encoding="utf-8")
+                self.assertNotIn("backdrop-filter", css, "GNOME Shell St CSS does not support backdrop-filter")
+                for token in (
+                    "#panel",
+                    "#panel.o2os-light",
+                    ".o2os-bar-frosted",
+                    ".o2os-bar-solid",
+                    ".panel-button",
+                    ".clock-display",
+                    ".popup-menu-content",
+                    ".quick-settings",
+                    ".quick-toggle:checked",
+                    "#0ea5e9",
+                    ".message",
+                    ".popup-dialog",
+                    ".window-frame",
+                    "#dashtodockContainer",
+                    expected_radius,
+                ):
+                    self.assertIn(token, css, f"variant {variant} shell.css missing {token}")
+        css01 = (ROOT / "01/shell.css").read_text(encoding="utf-8")
+        self.assertIn(".o2os-unified-panel", css01)
+        self.assertIn(".o2os-task-dot", css01)
+        css02 = (ROOT / "02/shell.css").read_text(encoding="utf-8")
+        self.assertIn("border-radius: 20px;", css02)
+
+    def test_variant_layout_dconf_contracts(self):
+        expected_modes = {"01": "'unified-bottom'", "02": "'floating-dock'", "03": "'left-rail'"}
+        for variant, mode in expected_modes.items():
+            cfg = configparser.ConfigParser(interpolation=None)
+            cfg.read(ROOT / variant / "dconf", encoding="utf-8")
+            self.assertEqual(cfg["org/gnome/shell/extensions/o2os-layout"]["layout-mode"], mode)
+            dock = cfg["org/gnome/shell/extensions/dash-to-dock"]
+            self.assertEqual(dock["apply-custom-theme"], "false")
+            self.assertEqual(dock["customize-alphas"], "true")
+            self.assertIn("background-opacity", dock)
+        cfg02 = configparser.ConfigParser(interpolation=None)
+        cfg02.read(ROOT / "02/dconf", encoding="utf-8")
+        d02 = cfg02["org/gnome/shell/extensions/dash-to-dock"]
+        self.assertEqual(d02["dock-position"], "'BOTTOM'")
+        self.assertEqual(d02["dock-fixed"], "false")
+        self.assertEqual(d02["autohide"], "true")
+        self.assertEqual(d02["extend-height"], "false")
+        self.assertEqual(d02["always-center-icons"], "true")
+        self.assertEqual(d02["show-show-apps-button"], "true")
+
 
 class ApplyScriptTests(unittest.TestCase):
     def test_no_aerootfs_typo_and_cli_validation(self):
@@ -278,7 +334,9 @@ class ApplyScriptTests(unittest.TestCase):
                     self.assertEqual((dest / rel).read_text(encoding="utf-8"), expected_shell, rel)
 
                 dconf_base = (dest / "etc/dconf/db/local.d/00-02os").read_text(encoding="utf-8")
-                self.assertIn("'02-shell-theme@02os'", dconf_base)
+                for ext_uuid in ("02-shell-theme@02os", "02-panel-layout@02os", "02-snap-layout@02os"):
+                    self.assertIn(f"'{ext_uuid}'", dconf_base)
+                    self.assertTrue((dest / "usr/share/gnome-shell/extensions" / ext_uuid / "extension.js").is_file())
 
                 for rel_dir in (
                     f"usr/share/02os/appearance/{variant}",
@@ -290,7 +348,15 @@ class ApplyScriptTests(unittest.TestCase):
 
                 if shutil.which("glib-compile-schemas"):
                     self.assertTrue((dest / "usr/share/glib-2.0/schemas/gschemas.compiled").is_file())
-                    self.assertTrue((dest / f"usr/share/gnome-shell/extensions/compiz-windows-effect@hermes83.github.com/schemas/gschemas.compiled").is_file())
+                    for ext_with_schema in (
+                        "compiz-windows-effect@hermes83.github.com",
+                        "02-panel-layout@02os",
+                        "02-snap-layout@02os",
+                    ):
+                        self.assertTrue(
+                            (dest / "usr/share/gnome-shell/extensions" / ext_with_schema / "schemas/gschemas.compiled").is_file(),
+                            ext_with_schema,
+                        )
                 if shutil.which("dconf"):
                     for db_name in ("local", "gdm"):
                         db_path = dest / "etc/dconf/db" / db_name
@@ -491,8 +557,32 @@ class AppearanceAppTests(unittest.TestCase):
         for path in (app_path, desktop_path, readme_path):
             text = path.read_text(encoding="utf-8")
             self.assertIsNone(forbidden.search(text), f"forbidden OS brand name in {path.name}")
+        for scan_root in (
+            ROOT / "01",
+            ROOT / "02",
+            ROOT / "03",
+            EXTENSIONS / "02-shell-theme@02os",
+            EXTENSIONS / "02-panel-layout@02os",
+            EXTENSIONS / "02-snap-layout@02os",
+            SCHEMAS / "org.gnome.shell.extensions.o2os-layout.gschema.xml",
+            SCHEMAS / "org.gnome.shell.extensions.o2os-snap.gschema.xml",
+        ):
+            files = [scan_root] if scan_root.is_file() else [p for p in scan_root.rglob("*") if p.is_file()]
+            for fpath in files:
+                text = fpath.read_text(encoding="utf-8", errors="replace")
+                self.assertIsNone(
+                    forbidden.search(text),
+                    f"forbidden OS brand name in {fpath.relative_to(ROOT)}",
+                )
+
+        # Desktop entry icon matches shipped logo asset
+        self.assertIn("Icon=02os-logo", desktop_path.read_text(encoding="utf-8"))
+        self.assertTrue((BASE / "hicolor/02os-logo.svg").is_file())
+        self.assertTrue((BASE / "pixmaps/02os-logo.svg").is_file())
+
         # Validate Python syntax and APP_CSS against real GTK 4 if installed.
-        ast.parse(app_path.read_text(encoding="utf-8"))
+        app_src = app_path.read_text(encoding="utf-8")
+        tree = ast.parse(app_src)
         import importlib.machinery
         loader = importlib.machinery.SourceFileLoader("o2os_appearance_test", str(app_path))
         spec = importlib.util.spec_from_loader("o2os_appearance_test", loader)
@@ -500,6 +590,57 @@ class AppearanceAppTests(unittest.TestCase):
         loader.exec_module(mod)
         self.assertEqual(mod.button_side_from_layout("appmenu:minimize,maximize,close"), "right")
         self.assertEqual(mod.button_side_from_layout("close,minimize,maximize:"), "left")
+        self.assertEqual(mod.layout_for_side("right"), "appmenu:minimize,maximize,close")
+        self.assertEqual(mod.layout_for_side("left"), "close,minimize,maximize:")
+        self.assertEqual(mod._esc("Taskbar & Dock <01>"), "Taskbar &amp; Dock &lt;01&gt;")
+
+        # AST guard: every PreferencesGroup and row title/description/subtitle must escape markup
+        markup_strings = []
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Call):
+                fn = node.func
+                if isinstance(fn, ast.Attribute) and fn.attr == "PreferencesGroup":
+                    for kw in node.keywords:
+                        if kw.arg in ("title", "description") and isinstance(kw.value, ast.Constant) and isinstance(kw.value.value, str):
+                            self.assertNotIn("&", kw.value.value.replace("&amp;", ""), f"unescaped & in PreferencesGroup.{kw.arg}: {kw.value.value!r}")
+                            markup_strings.append(kw.value.value)
+                elif isinstance(fn, ast.Name) and fn.id == "make_group":
+                    for arg in node.args:
+                        if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
+                            markup_strings.append(mod._esc(arg.value))
+                    for kw in node.keywords:
+                        if kw.arg in ("title", "description") and isinstance(kw.value, ast.Constant) and isinstance(kw.value.value, str):
+                            markup_strings.append(mod._esc(kw.value.value))
+                elif isinstance(fn, ast.Name) and fn.id == "_esc":
+                    if node.args and isinstance(node.args[0], ast.Constant) and isinstance(node.args[0].value, str):
+                        markup_strings.append(mod._esc(node.args[0].value))
+                elif isinstance(fn, ast.Attribute) and fn.attr in ("ActionRow", "SwitchRow", "ComboRow", "SpinRow"):
+                    for kw in node.keywords:
+                        if kw.arg in ("title", "subtitle") and isinstance(kw.value, ast.Constant) and isinstance(kw.value.value, str):
+                            self.assertNotIn("&", kw.value.value.replace("&amp;", ""), f"unescaped & in {fn.attr}.{kw.arg}: {kw.value.value!r}")
+                            markup_strings.append(kw.value.value)
+                elif isinstance(fn, ast.Attribute) and fn.attr in ("set_title", "set_subtitle"):
+                    if node.args and isinstance(node.args[0], ast.Constant) and isinstance(node.args[0].value, str):
+                        self.assertNotIn("&", node.args[0].value.replace("&amp;", ""), f"unescaped & in {fn.attr}: {node.args[0].value!r}")
+                        markup_strings.append(node.args[0].value)
+        self.assertGreater(len(markup_strings), 20)
+
+        check_pango = subprocess.run(
+            [
+                sys.executable, "-c",
+                (
+                    "import json, sys, gi; gi.require_version('Pango', '1.0'); "
+                    "from gi.repository import Pango; "
+                    "items = json.loads(sys.stdin.read()); "
+                    "[Pango.parse_markup(s, -1, '\\0') for s in items]"
+                ),
+            ],
+            input=json.dumps(markup_strings),
+            capture_output=True, text=True, check=False,
+        )
+        if "ValueError: Namespace Pango not available" not in check_pango.stderr:
+            self.assertEqual(check_pango.returncode, 0, check_pango.stdout + check_pango.stderr)
+
         check_css = subprocess.run(
             [
                 sys.executable, "-c",
@@ -518,6 +659,30 @@ class AppearanceAppTests(unittest.TestCase):
         )
         if "ValueError: Namespace Gtk not available" not in check_css.stderr:
             self.assertEqual(check_css.returncode, 0, check_css.stdout + check_css.stderr)
+
+    def test_sibling_02os_status_extensions_syntax_and_schema(self):
+        ext_root = ROOT.parent / "02_OS/profile/airootfs/usr/share/gnome-shell/extensions"
+        agent_dir = ext_root / "02-agent-status@02os"
+        index_dir = ext_root / "02-index-phase@02os"
+        if not agent_dir.is_dir() or not index_dir.is_dir():
+            return
+        node = shutil.which("node")
+        self.assertIsNotNone(node)
+        for js_file in sorted(list(agent_dir.rglob("*.js")) + list(index_dir.rglob("*.js"))):
+            res = subprocess.run([node, "--check", str(js_file)], capture_output=True, text=True, check=False)
+            self.assertEqual(res.returncode, 0, f"{js_file.name}: {res.stdout + res.stderr}")
+        if shutil.which("glib-compile-schemas"):
+            res = subprocess.run(
+                ["glib-compile-schemas", "--strict", "--dry-run", str(agent_dir / "schemas")],
+                capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        schema_xml = (agent_dir / "schemas/org.gnome.shell.extensions.02-agent-status.gschema.xml").read_text(encoding="utf-8")
+        tree = ET.fromstring(schema_xml)
+        key = tree.find(".//key[@name='compact-indicator']")
+        self.assertIsNotNone(key)
+        self.assertEqual(key.get("type"), "b")
+        self.assertEqual(key.findtext("default").strip(), "true")
 
 
 if __name__ == "__main__":
