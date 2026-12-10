@@ -441,6 +441,8 @@ function assertNewShellExtensionGuards() {
     assert.match(themeSrc, /mkdir_with_parents/);
     assert.match(themeSrc, /monitor_file/);
     assert.match(themeSrc, /monitor_directory/);
+    assert.match(themeSrc, /02os-appearance\.css/);
+    assert.match(themeSrc, /_expandLocalImports/);
     assert.match(themeSrc, /new St\.Theme\(/);
     assert.match(themeSrc, /o2os-light/);
     assert.match(themeSrc, /o2os-bar-frosted/);

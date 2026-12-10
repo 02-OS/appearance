@@ -540,14 +540,229 @@ class AppearanceAppTests(unittest.TestCase):
                 self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
                 self.assertEqual((user_cfg / "02os/appearance").read_text(encoding="utf-8").strip(), preset)
                 self.assertEqual(
-                    (user_cfg / "gtk-4.0/gtk.css").read_text(encoding="utf-8"),
+                    (user_cfg / "gtk-4.0/02os-appearance.css").read_text(encoding="utf-8"),
                     (ROOT / preset / "gtk.css").read_text(encoding="utf-8"),
                 )
+                self.assertIn(
+                    '@import url("02os-appearance.css");',
+                    (user_cfg / "gtk-4.0/gtk.css").read_text(encoding="utf-8"),
+                )
                 self.assertEqual(
-                    (user_cfg / "gnome-shell/gnome-shell.css").read_text(encoding="utf-8"),
+                    (user_cfg / "gnome-shell/02os-appearance.css").read_text(encoding="utf-8"),
                     (ROOT / preset / "shell.css").read_text(encoding="utf-8"),
                 )
+                self.assertIn(
+                    '@import url("02os-appearance.css");',
+                    (user_cfg / "gnome-shell/gnome-shell.css").read_text(encoding="utf-8"),
+                )
             self.assertEqual(bookmarks.read_text(encoding="utf-8"), "file:///home/user/Projects\n")
+
+    def test_preserves_user_custom_css_across_switches_and_reset(self):
+        app_bin = ROOT / "app/02os-appearance"
+        with tempfile.TemporaryDirectory(prefix="02os-user-css-") as tmp:
+            cfg = Path(tmp) / "config"
+            custom_gtk3 = "/* user gtk3 */\nwindow { color: #ff00aa; }\n"
+            custom_gtk4 = "/* user gtk4 */\n@define-color user_accent #ff00aa;\nheaderbar { min-height: 44px; }\n"
+            custom_shell = "/* user shell */\n#panel { font-size: 1.05em; }\n"
+
+            for rel, content in (
+                ("gtk-3.0/gtk.css", custom_gtk3),
+                ("gtk-4.0/gtk.css", custom_gtk4),
+                ("gnome-shell/gnome-shell.css", custom_shell),
+            ):
+                target = cfg / rel
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text(content, encoding="utf-8")
+
+            for preset in ("01", "02", "03", "01"):
+                run = subprocess.run(
+                    [
+                        sys.executable, str(app_bin),
+                        "--apply", preset,
+                        "--css-only",
+                        "--data-dir", str(ROOT),
+                        "--config-dir", str(cfg),
+                    ],
+                    capture_output=True, text=True, check=False,
+                )
+                self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+                self.assertEqual((cfg / "gtk-3.0/02os-appearance.css").read_text(encoding="utf-8"), (ROOT / preset / "gtk.css").read_text(encoding="utf-8"))
+                self.assertEqual((cfg / "gtk-4.0/02os-appearance.css").read_text(encoding="utf-8"), (ROOT / preset / "gtk.css").read_text(encoding="utf-8"))
+                self.assertEqual((cfg / "gnome-shell/02os-appearance.css").read_text(encoding="utf-8"), (ROOT / preset / "shell.css").read_text(encoding="utf-8"))
+
+                gtk3_text = (cfg / "gtk-3.0/gtk.css").read_text(encoding="utf-8")
+                gtk4_text = (cfg / "gtk-4.0/gtk.css").read_text(encoding="utf-8")
+                shell_text = (cfg / "gnome-shell/gnome-shell.css").read_text(encoding="utf-8")
+                self.assertTrue(gtk3_text.endswith(custom_gtk3))
+                self.assertIn('@import url("02os-appearance.css");', gtk4_text)
+                self.assertTrue(gtk4_text.endswith(custom_gtk4))
+                self.assertTrue(shell_text.endswith(custom_shell))
+
+                # Real GTK 3/4 CssProvider parses the merged entrypoint without errors.
+                for ver, subdir in (("3.0", "gtk-3.0"), ("4.0", "gtk-4.0")):
+                    check_gtk = subprocess.run(
+                        [
+                            sys.executable,
+                            "-c",
+                            (
+                                f"import gi; gi.require_version('Gtk', '{ver}'); "
+                                "from gi.repository import Gtk; "
+                                "errs = []; p = Gtk.CssProvider(); "
+                                "p.connect('parsing-error', lambda _p, _s, err: errs.append(err.message)); "
+                                f"p.load_from_path({str(cfg / subdir / 'gtk.css')!r}); "
+                                "assert not errs, errs"
+                            ),
+                        ],
+                        capture_output=True, text=True, check=False,
+                    )
+                    if "ValueError: Namespace Gtk not available" not in check_gtk.stderr:
+                        self.assertEqual(check_gtk.returncode, 0, f"GTK {ver}: {check_gtk.stdout + check_gtk.stderr}")
+
+            # Reset removes managed files and blocks while preserving user CSS verbatim.
+            reset_run = subprocess.run(
+                [
+                    sys.executable, str(app_bin),
+                    "--reset",
+                    "--css-only",
+                    "--data-dir", str(ROOT),
+                    "--config-dir", str(cfg),
+                ],
+                capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(reset_run.returncode, 0, reset_run.stdout + reset_run.stderr)
+            self.assertFalse((cfg / "gtk-3.0/02os-appearance.css").exists())
+            self.assertFalse((cfg / "gtk-4.0/02os-appearance.css").exists())
+            self.assertFalse((cfg / "gnome-shell/02os-appearance.css").exists())
+            self.assertEqual((cfg / "gtk-3.0/gtk.css").read_text(encoding="utf-8"), custom_gtk3)
+            self.assertEqual((cfg / "gtk-4.0/gtk.css").read_text(encoding="utf-8"), custom_gtk4)
+            self.assertEqual((cfg / "gnome-shell/gnome-shell.css").read_text(encoding="utf-8"), custom_shell)
+
+            # Legacy 100%-managed files migrate cleanly and disappear on reset when no user CSS exists.
+            legacy_cfg = Path(tmp) / "legacy-config"
+            for rel, src in (
+                ("gtk-3.0/gtk.css", ROOT / "02/gtk.css"),
+                ("gtk-4.0/gtk.css", ROOT / "02/gtk.css"),
+                ("gnome-shell/gnome-shell.css", ROOT / "02/shell.css"),
+            ):
+                p = legacy_cfg / rel
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_bytes(src.read_bytes())
+
+            mig = subprocess.run(
+                [sys.executable, str(app_bin), "--apply", "03", "--css-only", "--data-dir", str(ROOT), "--config-dir", str(legacy_cfg)],
+                capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(mig.returncode, 0, mig.stdout + mig.stderr)
+            self.assertNotIn("border-radius: 999px;", (legacy_cfg / "gtk-4.0/gtk.css").read_text(encoding="utf-8"))
+            self.assertIn("border-radius: 4px;", (legacy_cfg / "gtk-4.0/02os-appearance.css").read_text(encoding="utf-8"))
+
+            clean_reset = subprocess.run(
+                [sys.executable, str(app_bin), "--reset", "--css-only", "--data-dir", str(ROOT), "--config-dir", str(legacy_cfg)],
+                capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(clean_reset.returncode, 0, clean_reset.stdout + clean_reset.stderr)
+            self.assertFalse((legacy_cfg / "gtk-3.0/gtk.css").exists())
+            self.assertFalse((legacy_cfg / "gtk-4.0/gtk.css").exists())
+            self.assertFalse((legacy_cfg / "gnome-shell/gnome-shell.css").exists())
+
+    def test_gsettings_write_failures_fail_closed_for_theme_and_keep_awake(self):
+        app_bin = ROOT / "app/02os-appearance"
+        with tempfile.TemporaryDirectory(prefix="02os-gsettings-fail-") as tmp:
+            root_tmp = Path(tmp)
+            cfg = root_tmp / "config"
+            fake_bin = root_tmp / "bin"
+            fake_bin.mkdir()
+
+            # Seed initial active preset 02 using explicit --css-only.
+            seed = subprocess.run(
+                [sys.executable, str(app_bin), "--apply", "02", "--css-only", "--data-dir", str(ROOT), "--config-dir", str(cfg)],
+                capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(seed.returncode, 0, seed.stdout + seed.stderr)
+            self.assertEqual((cfg / "02os/appearance").read_text(encoding="utf-8").strip(), "02")
+
+            # Install a failing gsettings shim on PATH.
+            fake_gsettings = fake_bin / "gsettings"
+            fake_gsettings.write_text(
+                "#!/bin/sh\n"
+                "if [ \"$1\" = \"get\" ]; then\n"
+                "  echo \"'prefer-dark'\"\n"
+                "  exit 0\n"
+                "fi\n"
+                "echo \"cannot write key $2.$3: backend locked\" >&2\n"
+                "exit 1\n",
+                encoding="utf-8",
+            )
+            fake_gsettings.chmod(0o755)
+            env_fail = {**os.environ, "PATH": f"{fake_bin}:{os.environ.get('PATH', '')}"}
+
+            # Theme apply without --css-only must fail non-zero and NOT overwrite active marker or CSS.
+            bad_theme = subprocess.run(
+                [sys.executable, str(app_bin), "--apply", "01", "--data-dir", str(ROOT), "--config-dir", str(cfg)],
+                env=env_fail, capture_output=True, text=True, check=False,
+            )
+            self.assertNotEqual(bad_theme.returncode, 0)
+            payload = json.loads(bad_theme.stdout)
+            self.assertFalse(payload["ok"])
+            self.assertEqual(payload["active_theme"], "02")
+            self.assertGreater(len(payload["failed_keys"]), 0)
+            self.assertIn("GSettings write failures", bad_theme.stderr)
+            self.assertEqual((cfg / "02os/appearance").read_text(encoding="utf-8").strip(), "02")
+            self.assertEqual(
+                (cfg / "gtk-4.0/02os-appearance.css").read_text(encoding="utf-8"),
+                (ROOT / "02/gtk.css").read_text(encoding="utf-8"),
+            )
+
+            # Explicit --css-only still succeeds cleanly even with failing gsettings.
+            css_only = subprocess.run(
+                [sys.executable, str(app_bin), "--apply", "01", "--css-only", "--data-dir", str(ROOT), "--config-dir", str(cfg)],
+                env=env_fail, capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(css_only.returncode, 0, css_only.stdout + css_only.stderr)
+            css_payload = json.loads(css_only.stdout)
+            self.assertTrue(css_payload["ok"])
+            self.assertTrue(css_payload["css_only"])
+            self.assertEqual((cfg / "02os/appearance").read_text(encoding="utf-8").strip(), "01")
+
+            # Keep Awake with failing gsettings must exit non-zero and NEVER report keep_awake=true.
+            bad_awake = subprocess.run(
+                [sys.executable, str(app_bin), "--keep-awake", "on", "--config-dir", str(cfg)],
+                env=env_fail, capture_output=True, text=True, check=False,
+            )
+            self.assertNotEqual(bad_awake.returncode, 0)
+            awake_payload = json.loads(bad_awake.stdout)
+            self.assertFalse(awake_payload["ok"])
+            self.assertFalse(awake_payload["keep_awake"])
+            self.assertEqual(len(awake_payload["failed_keys"]), 4)
+            self.assertIn("GSettings write failures", bad_awake.stderr)
+
+            # Passing gsettings shim commits active marker and reports success.
+            fake_gsettings.write_text(
+                "#!/bin/sh\n"
+                "if [ \"$1\" = \"get\" ]; then\n"
+                "  echo \"'prefer-dark'\"\n"
+                "fi\n"
+                "exit 0\n",
+                encoding="utf-8",
+            )
+            good_theme = subprocess.run(
+                [sys.executable, str(app_bin), "--apply", "03", "--data-dir", str(ROOT), "--config-dir", str(cfg)],
+                env=env_fail, capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(good_theme.returncode, 0, good_theme.stdout + good_theme.stderr)
+            good_payload = json.loads(good_theme.stdout)
+            self.assertTrue(good_payload["ok"])
+            self.assertEqual(good_payload["active_theme"], "03")
+            self.assertEqual((cfg / "02os/appearance").read_text(encoding="utf-8").strip(), "03")
+
+            good_awake = subprocess.run(
+                [sys.executable, str(app_bin), "--keep-awake", "on", "--config-dir", str(cfg)],
+                env=env_fail, capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(good_awake.returncode, 0, good_awake.stdout + good_awake.stderr)
+            good_awake_payload = json.loads(good_awake.stdout)
+            self.assertTrue(good_awake_payload["ok"])
+            self.assertTrue(good_awake_payload["keep_awake"])
 
     def test_no_third_party_os_brand_names_and_valid_gtk4_css(self):
         app_path = ROOT / "app/02os-appearance"
