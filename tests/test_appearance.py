@@ -23,6 +23,8 @@ BACKGROUNDS = BASE / "backgrounds"
 EXTENSIONS = BASE / "extensions"
 SCHEMAS = BASE / "schemas"
 GENERATOR = BASE / "icon-generator"
+LOGO = BASE / "02-logo.svg"
+APPS = BASE / "icons/02-OS/scalable/apps"
 GALLERY_SCRIPT = GENERATOR / "generate_html_gallery.py"
 GALLERY_HTML = BASE / "02-OS-icons-preview.html"
 COMPIZ_SCHEMA = "org.gnome.shell.extensions.com.github.hermes83.compiz-windows-effect.gschema.xml"
@@ -250,6 +252,12 @@ class CssTests(unittest.TestCase):
                     ".popup-menu-content",
                     ".quick-settings",
                     ".quick-toggle:checked",
+                    ".quick-toggle-menu-button:checked",
+                    ".quick-toggle-menu-button:ltr",
+                    ".quick-toggle-menu-button:rtl",
+                    ".quick-toggle-separator",
+                    ".quick-settings-grid",
+                    "-barlevel-active-background-color",
                     "#0ea5e9",
                     ".message",
                     ".popup-dialog",
@@ -411,6 +419,41 @@ class IconGeneratorAndGalleryTests(unittest.TestCase):
         self.assertNotIn('id="folder-shadow"', install_svg)
         self.assertNotIn('id="pocket-shadow"', install_svg)
         self.assertNotIn('id="glow"', install_svg)
+
+    def test_dock_launchers_survive_regeneration(self):
+        # Regenerate away from the checkout, including the browser-only path.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            script = root / GENERATOR.relative_to(ROOT)
+            shutil.copytree(GENERATOR, script)
+            logo = root / LOGO.relative_to(ROOT)
+            logo.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(LOGO, logo)
+            apps = root / APPS.relative_to(ROOT)
+            apps.mkdir(parents=True)
+            # A rebuild over an old profile must never write through these links.
+            for name, old in (("org.gnome.Console", "kitty"), ("org.gnome.Nautilus", "thunar")):
+                (apps / f"{name}.svg").symlink_to(f"{old}.svg")
+            for args in ([], ["--browsers-only"]):
+                subprocess.run([sys.executable, str(script / "generate_full_icon_pack.py"), *args],
+                               check=True, capture_output=True, timeout=60)
+                for name in ("org.gnome.Console", "org.gnome.Nautilus", "org.gnome.Settings",
+                             "google-chrome", "brave-browser"):
+                    file = f"{name}.svg"
+                    self.assertEqual((apps / file).read_bytes(), (APPS / file).read_bytes(), name)
+                    self.assertNotIn("top-gloss", (apps / file).read_text(), name)
+                for alias, target in (("nautilus", "org.gnome.Nautilus"),
+                                      ("utilities-terminal", "org.gnome.Console"),
+                                      ("org.gnome.Settings", "gnome-control-center"),
+                                      ("com.google.Chrome", "google-chrome"),
+                                      ("com.brave.Browser", "brave-browser")):
+                    for folder in (apps, APPS):
+                        self.assertEqual((folder / f"{alias}.svg").readlink(), Path(f"{target}.svg"))
+                for name in ("org.gnome.Console", "org.gnome.Nautilus"):
+                    self.assertFalse((apps / f"{name}.svg").is_symlink())
+                for name in ("google-chrome", "brave-browser"):
+                    svg = ET.parse(apps / f"{name}.svg")
+                    self.assertIsNone(svg.find(".//{*}rect"))
 
     def test_html_gallery_matches_generator_and_is_offline_searchable(self):
         gallery = load_module("generate_html_gallery", GALLERY_SCRIPT)
