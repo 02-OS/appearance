@@ -4,24 +4,31 @@ Desktop look and native **02 Appearance** desktop settings app for 02_OS. The 02
 
 | Theme | Chrome and layout |
 | --- | --- |
-| `01` | Buttons on the right, fixed bottom dock (`48px`), sharp corners (`2px`), dot indicators |
-| `02` | Buttons on the right, centered floating auto-hide dock (`56px`), round corners (`12px`), dot indicators |
+| `01` | Buttons on the right, unified bottom taskbar (`48px` tall), sharp corners (`2px`), dot indicators |
+| `02` | Buttons on the right, centered floating auto-hide dock (`54px` icons), round corners (`12px`), dot indicators |
 | `03` | Buttons on the right, full-height left dock (`40px`), balanced corners (`6px`), dash indicators |
 
 ## Desktop app (`02os-appearance`)
 
-Open **02 Appearance** from the app grid (`Super+A`) or launcher (`Super+/`), or run `02os-appearance` from a terminal to manage:
+Open **02 Appearance** from the app grid (`Super+A`) or launcher (`Super+/`), or run `02os-appearance` from a terminal.
+
 - Live theme switching (`01`, `02`, `03`)
+- Separate lock and login screen images (PNG, JPEG, WebP) or silent videos up to 20 seconds. Login media requires administrator approval and is visible before sign-in.
 - Window controls position (**Right** / **Left**), Dark/Light mode, weekday clock, edge snapping, workspaces
 - Dock position, auto-hide, full-edge panel mode, icon size, opacity, running indicators, utility buttons
 - Interface animations, Pop Shell auto-tiling & gaps, dock hover motion, wobbly effect
 - Power & Keep Awake (prevent automatic suspend on AC/battery, prevent screen blank, screen dimming)
 
-CLI flags:
+**Taskbar & Dock** shows the height control for Unified Bottom and the standalone dock controls for Floating Dock and Left Rail. Turn on Auto-Hide Dock to use Smart Intellihide. Center Icons applies to the current bar. **Reset** restores the active preset, including the shared utility icons and clock defaults.
+
+**Float window into zone** keeps the remaining windows tiled. Tiling gaps use logical pixels. Changing the fixed workspace count turns off dynamic workspaces. **Keep Awake** saves the previous sleep, blanking and dimming preferences so the app or CLI can restore them later.
+
+## Command line
 ```bash
 02os-appearance --apply 02              # apply theme 01, 02, or 03
 02os-appearance --buttons right         # move window controls right or left
 02os-appearance --keep-awake on         # prevent automatic suspend & screen blank
+02os-appearance --keep-awake off        # restore the previous power settings
 02os-appearance --status                # print current JSON state
 ```
 

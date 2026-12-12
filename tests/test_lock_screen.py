@@ -85,6 +85,23 @@ class LockMediaTests(unittest.TestCase):
         self.assertFalse((self.root / name).exists())
         self.assertEqual(self.image.read_bytes(), original)
 
+    def test_full_size_jpeg_for_both_screens(self):
+        # Larger JPEGs can probe as image2 instead of jpeg_pipe. Import only
+        # the selected file, including when its name resembles a sequence.
+        helper = runpy.run_path(str(ROOT / "app/02os-login-media-helper"))
+        source = self.work / "wallpaper-01.jpeg"
+        generate(source, "testsrc2=size=1920x1080", "-frames:v", "1")
+        normalized = self.root / self.prepare(source, "image")
+        self.assertEqual(probe(normalized)["streams"], [
+            {"codec_name": "png", "width": 1920, "height": 1080},
+        ])
+        published = helper["set_login_media"](normalized, self.work / "login", expected_uid=os.getuid())
+        self.assertTrue(published["ok"])
+        damaged = self.work / "damaged.jpg"
+        damaged.write_bytes(b"\xff\xd8\xffinvalid")
+        with self.assertRaises(ValueError):
+            self.prepare(damaged, "image")
+
     def test_exact_limit_strips_audio_and_replaces_image(self):
         image = self.prepare(self.image, "image")
         self.assertTrue(self.save(image))
