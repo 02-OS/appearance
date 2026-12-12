@@ -21,6 +21,11 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
+            ffmpeg \
+            gjs \
+            gir1.2-gst-plugins-base-1.0 \
+            gstreamer1.0-plugins-base \
+            gstreamer1.0-plugins-good \
             dconf-cli \
             gir1.2-gtk-3.0 \
             gir1.2-gtk-4.0 \

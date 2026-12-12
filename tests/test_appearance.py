@@ -207,21 +207,25 @@ class SchemaAndMetadataTests(unittest.TestCase):
 
 
 class BackgroundTests(unittest.TestCase):
-    def test_backgrounds_deduplicated_and_valid(self):
-        self.assertFalse((BACKGROUNDS / "desktop.png").exists())
-        self.assertTrue((BACKGROUNDS / "desktop.jpg").is_file())
-        halo = BACKGROUNDS / "portal-halo.png"
-        self.assertTrue(halo.is_file())
-        self.assertLess(halo.stat().st_size, 400 * 1024)
-        self.assertEqual(halo.read_bytes()[:8], b"\x89PNG\r\n\x1a\n")
-
-        xml_text = (BASE / "gnome-background-properties/02os.xml").read_text(encoding="utf-8")
-        refs = set(re.findall(r"/usr/share/backgrounds/02os/([^<\s'\"]+)", xml_text))
-        dconf_text = (BASE / "dconf/00-02os").read_text(encoding="utf-8")
-        refs.update(re.findall(r"/usr/share/backgrounds/02os/([^<\s'\"]+)", dconf_text))
-        self.assertEqual(refs, {"desktop.jpg", "portal-halo.png"})
-        for ref in refs:
-            self.assertTrue((BACKGROUNDS / ref).is_file(), ref)
+    def test_solid_defaults_and_separate_lock_screen(self):
+        for name in ("desktop.jpg", "portal-halo.png"):
+            self.assertFalse((BACKGROUNDS / name).exists())
+        self.assertFalse((BASE / "gnome-background-properties/02os.xml").exists())
+        cfg = configparser.ConfigParser(interpolation=None)
+        cfg.read(BASE / "dconf/00-02os")
+        for key, color in (("background", "#101722"), ("screensaver", "#000000")):
+            settings = cfg[f"org/gnome/desktop/{key}"]
+            self.assertEqual(settings["picture-uri"], "''")
+            self.assertEqual(settings["picture-options"], "'none'")
+            self.assertEqual(settings["color-shading-type"], "'solid'")
+            self.assertEqual(settings["primary-color"], repr(color))
+            self.assertEqual(settings["secondary-color"], repr(color))
+        self.assertEqual(cfg["org/gnome/desktop/background"]["picture-uri-dark"], "''")
+        ext = EXTENSIONS / "02-lock-screen@02os"
+        metadata = json.loads((ext / "metadata.json").read_text())
+        self.assertEqual(set(metadata["session-modes"]), {"user", "unlock-dialog"})
+        schema = ET.parse(ext / "schemas" / (metadata["settings-schema"] + ".gschema.xml"))
+        self.assertEqual(schema.findtext("./schema/key[@name='media']/default"), "''")
 
 
 class CssTests(unittest.TestCase):
@@ -329,8 +333,14 @@ class ApplyScriptTests(unittest.TestCase):
                 self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
                 self.assertEqual((dest / "etc/02os/appearance").read_text(encoding="utf-8").strip(), variant)
                 self.assertFalse((dest / "usr/share/backgrounds/02os/desktop.png").exists())
-                self.assertTrue((dest / "usr/share/backgrounds/02os/portal-halo.png").is_file())
-                self.assertTrue((dest / "usr/share/backgrounds/02os/desktop.jpg").is_file())
+                self.assertFalse((dest / "usr/share/backgrounds/02os/portal-halo.png").exists())
+                self.assertFalse((dest / "usr/share/backgrounds/02os/desktop.jpg").exists())
+
+                self.assertFalse((dest / "usr/share/gnome-background-properties/02os.xml").exists())
+                lock = dest / "usr/share/gnome-shell/extensions/02-lock-screen@02os"
+                self.assertTrue((lock / "player.js").is_file())
+                if shutil.which("glib-compile-schemas"):
+                    self.assertTrue((lock / "schemas/gschemas.compiled").is_file())
 
                 expected_shell = (ROOT / variant / "shell.css").read_text(encoding="utf-8")
                 for rel in (
@@ -342,7 +352,7 @@ class ApplyScriptTests(unittest.TestCase):
                     self.assertEqual((dest / rel).read_text(encoding="utf-8"), expected_shell, rel)
 
                 dconf_base = (dest / "etc/dconf/db/local.d/00-02os").read_text(encoding="utf-8")
-                for ext_uuid in ("02-shell-theme@02os", "02-panel-layout@02os", "02-snap-layout@02os"):
+                for ext_uuid in ("02-shell-theme@02os", "02-panel-layout@02os", "02-snap-layout@02os", "02-lock-screen@02os"):
                     self.assertIn(f"'{ext_uuid}'", dconf_base)
                     self.assertTrue((dest / "usr/share/gnome-shell/extensions" / ext_uuid / "extension.js").is_file())
 
