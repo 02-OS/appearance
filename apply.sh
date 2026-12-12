@@ -123,9 +123,6 @@ copy_tree "${root}/base/icons/02-OS" "${dest}/usr/share/icons/02-OS"
 mkdir -p "${dest}/usr/share/icons/hicolor/scalable/apps" "${dest}/usr/share/pixmaps"
 cp -a "${root}/base/hicolor/02os-logo.svg" "${dest}/usr/share/icons/hicolor/scalable/apps/02os-logo.svg"
 cp -a "${root}/base/pixmaps/02os-logo.svg" "${dest}/usr/share/pixmaps/02os-logo.svg"
-copy_tree "${root}/base/backgrounds" "${dest}/usr/share/backgrounds/02os"
-mkdir -p "${dest}/usr/share/gnome-background-properties"
-cp -a "${root}/base/gnome-background-properties/02os.xml" "${dest}/usr/share/gnome-background-properties/02os.xml"
 copy_tree "${root}/base/extensions" "${dest}/usr/share/gnome-shell/extensions"
 copy_tree "${root}/base/schemas" "${dest}/usr/share/glib-2.0/schemas"
 copy_tree "${root}/base/keybindings" "${dest}/usr/share/gnome-control-center/keybindings"
@@ -134,7 +131,7 @@ mkdir -p "${dest}/etc/dconf/profile" "${dest}/etc/dconf/db/local.d" "${dest}/etc
 cp -a "${root}/base/dconf/profile/user" "${dest}/etc/dconf/profile/user"
 cp -a "${root}/base/dconf/profile/gdm" "${dest}/etc/dconf/profile/gdm"
 cp -a "${root}/base/dconf/00-02os" "${dest}/etc/dconf/db/local.d/00-02os"
-for ext_uuid in 02-shell-theme@02os 02-panel-layout@02os 02-snap-layout@02os; do
+for ext_uuid in 02-shell-theme@02os 02-panel-layout@02os 02-snap-layout@02os 02-lock-screen@02os; do
   if [[ ! -d "${dest}/usr/share/gnome-shell/extensions/${ext_uuid}" ]]; then
     echo "Missing required extension after copy: ${ext_uuid}" >&2
     exit 1

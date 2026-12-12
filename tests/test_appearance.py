@@ -23,6 +23,8 @@ BACKGROUNDS = BASE / "backgrounds"
 EXTENSIONS = BASE / "extensions"
 SCHEMAS = BASE / "schemas"
 GENERATOR = BASE / "icon-generator"
+LOGO = BASE / "02-logo.svg"
+APPS = BASE / "icons/02-OS/scalable/apps"
 GALLERY_SCRIPT = GENERATOR / "generate_html_gallery.py"
 GALLERY_HTML = BASE / "02-OS-icons-preview.html"
 COMPIZ_SCHEMA = "org.gnome.shell.extensions.com.github.hermes83.compiz-windows-effect.gschema.xml"
@@ -205,21 +207,25 @@ class SchemaAndMetadataTests(unittest.TestCase):
 
 
 class BackgroundTests(unittest.TestCase):
-    def test_backgrounds_deduplicated_and_valid(self):
-        self.assertFalse((BACKGROUNDS / "desktop.png").exists())
-        self.assertTrue((BACKGROUNDS / "desktop.jpg").is_file())
-        halo = BACKGROUNDS / "portal-halo.png"
-        self.assertTrue(halo.is_file())
-        self.assertLess(halo.stat().st_size, 400 * 1024)
-        self.assertEqual(halo.read_bytes()[:8], b"\x89PNG\r\n\x1a\n")
-
-        xml_text = (BASE / "gnome-background-properties/02os.xml").read_text(encoding="utf-8")
-        refs = set(re.findall(r"/usr/share/backgrounds/02os/([^<\s'\"]+)", xml_text))
-        dconf_text = (BASE / "dconf/00-02os").read_text(encoding="utf-8")
-        refs.update(re.findall(r"/usr/share/backgrounds/02os/([^<\s'\"]+)", dconf_text))
-        self.assertEqual(refs, {"desktop.jpg", "portal-halo.png"})
-        for ref in refs:
-            self.assertTrue((BACKGROUNDS / ref).is_file(), ref)
+    def test_solid_defaults_and_separate_lock_screen(self):
+        for name in ("desktop.jpg", "portal-halo.png"):
+            self.assertFalse((BACKGROUNDS / name).exists())
+        self.assertFalse((BASE / "gnome-background-properties/02os.xml").exists())
+        cfg = configparser.ConfigParser(interpolation=None)
+        cfg.read(BASE / "dconf/00-02os")
+        for key, color in (("background", "#101722"), ("screensaver", "#000000")):
+            settings = cfg[f"org/gnome/desktop/{key}"]
+            self.assertEqual(settings["picture-uri"], "''")
+            self.assertEqual(settings["picture-options"], "'none'")
+            self.assertEqual(settings["color-shading-type"], "'solid'")
+            self.assertEqual(settings["primary-color"], repr(color))
+            self.assertEqual(settings["secondary-color"], repr(color))
+        self.assertEqual(cfg["org/gnome/desktop/background"]["picture-uri-dark"], "''")
+        ext = EXTENSIONS / "02-lock-screen@02os"
+        metadata = json.loads((ext / "metadata.json").read_text())
+        self.assertEqual(set(metadata["session-modes"]), {"user", "unlock-dialog"})
+        schema = ET.parse(ext / "schemas" / (metadata["settings-schema"] + ".gschema.xml"))
+        self.assertEqual(schema.findtext("./schema/key[@name='media']/default"), "''")
 
 
 class CssTests(unittest.TestCase):
@@ -250,6 +256,12 @@ class CssTests(unittest.TestCase):
                     ".popup-menu-content",
                     ".quick-settings",
                     ".quick-toggle:checked",
+                    ".quick-toggle-menu-button:checked",
+                    ".quick-toggle-menu-button:ltr",
+                    ".quick-toggle-menu-button:rtl",
+                    ".quick-toggle-separator",
+                    ".quick-settings-grid",
+                    "-barlevel-active-background-color",
                     "#0ea5e9",
                     ".message",
                     ".popup-dialog",
@@ -321,8 +333,14 @@ class ApplyScriptTests(unittest.TestCase):
                 self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
                 self.assertEqual((dest / "etc/02os/appearance").read_text(encoding="utf-8").strip(), variant)
                 self.assertFalse((dest / "usr/share/backgrounds/02os/desktop.png").exists())
-                self.assertTrue((dest / "usr/share/backgrounds/02os/portal-halo.png").is_file())
-                self.assertTrue((dest / "usr/share/backgrounds/02os/desktop.jpg").is_file())
+                self.assertFalse((dest / "usr/share/backgrounds/02os/portal-halo.png").exists())
+                self.assertFalse((dest / "usr/share/backgrounds/02os/desktop.jpg").exists())
+
+                self.assertFalse((dest / "usr/share/gnome-background-properties/02os.xml").exists())
+                lock = dest / "usr/share/gnome-shell/extensions/02-lock-screen@02os"
+                self.assertTrue((lock / "player.js").is_file())
+                if shutil.which("glib-compile-schemas"):
+                    self.assertTrue((lock / "schemas/gschemas.compiled").is_file())
 
                 expected_shell = (ROOT / variant / "shell.css").read_text(encoding="utf-8")
                 for rel in (
@@ -334,7 +352,7 @@ class ApplyScriptTests(unittest.TestCase):
                     self.assertEqual((dest / rel).read_text(encoding="utf-8"), expected_shell, rel)
 
                 dconf_base = (dest / "etc/dconf/db/local.d/00-02os").read_text(encoding="utf-8")
-                for ext_uuid in ("02-shell-theme@02os", "02-panel-layout@02os", "02-snap-layout@02os"):
+                for ext_uuid in ("02-shell-theme@02os", "02-panel-layout@02os", "02-snap-layout@02os", "02-lock-screen@02os"):
                     self.assertIn(f"'{ext_uuid}'", dconf_base)
                     self.assertTrue((dest / "usr/share/gnome-shell/extensions" / ext_uuid / "extension.js").is_file())
 
@@ -411,6 +429,41 @@ class IconGeneratorAndGalleryTests(unittest.TestCase):
         self.assertNotIn('id="folder-shadow"', install_svg)
         self.assertNotIn('id="pocket-shadow"', install_svg)
         self.assertNotIn('id="glow"', install_svg)
+
+    def test_dock_launchers_survive_regeneration(self):
+        # Regenerate away from the checkout, including the browser-only path.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            script = root / GENERATOR.relative_to(ROOT)
+            shutil.copytree(GENERATOR, script)
+            logo = root / LOGO.relative_to(ROOT)
+            logo.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(LOGO, logo)
+            apps = root / APPS.relative_to(ROOT)
+            apps.mkdir(parents=True)
+            # A rebuild over an old profile must never write through these links.
+            for name, old in (("org.gnome.Console", "kitty"), ("org.gnome.Nautilus", "thunar")):
+                (apps / f"{name}.svg").symlink_to(f"{old}.svg")
+            for args in ([], ["--browsers-only"]):
+                subprocess.run([sys.executable, str(script / "generate_full_icon_pack.py"), *args],
+                               check=True, capture_output=True, timeout=60)
+                for name in ("org.gnome.Console", "org.gnome.Nautilus", "org.gnome.Settings",
+                             "google-chrome", "brave-browser"):
+                    file = f"{name}.svg"
+                    self.assertEqual((apps / file).read_bytes(), (APPS / file).read_bytes(), name)
+                    self.assertNotIn("top-gloss", (apps / file).read_text(), name)
+                for alias, target in (("nautilus", "org.gnome.Nautilus"),
+                                      ("utilities-terminal", "org.gnome.Console"),
+                                      ("org.gnome.Settings", "gnome-control-center"),
+                                      ("com.google.Chrome", "google-chrome"),
+                                      ("com.brave.Browser", "brave-browser")):
+                    for folder in (apps, APPS):
+                        self.assertEqual((folder / f"{alias}.svg").readlink(), Path(f"{target}.svg"))
+                for name in ("org.gnome.Console", "org.gnome.Nautilus"):
+                    self.assertFalse((apps / f"{name}.svg").is_symlink())
+                for name in ("google-chrome", "brave-browser"):
+                    svg = ET.parse(apps / f"{name}.svg")
+                    self.assertIsNone(svg.find(".//{*}rect"))
 
     def test_html_gallery_matches_generator_and_is_offline_searchable(self):
         gallery = load_module("generate_html_gallery", GALLERY_SCRIPT)
