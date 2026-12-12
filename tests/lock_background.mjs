@@ -18,6 +18,16 @@ function check(value, description) {
         throw new Error(description);
 }
 
+function writeText(path, text) {
+    Gio.File.new_for_path(path).replace_contents(
+        new TextEncoder().encode(text),
+        null,
+        false,
+        Gio.FileCreateFlags.REPLACE_DESTINATION,
+        null
+    );
+}
+
 function waitForFrame(background) {
     const loop = new GLib.MainLoop(null, false);
     const deadline = GLib.get_monotonic_time() + 4 * GLib.USEC_PER_SEC;
@@ -34,27 +44,47 @@ function waitForFrame(background) {
 function exercise(stage) {
     const settings = new Gio.Settings({schema_id: 'org.gnome.shell.extensions.o2os-lock-screen'});
     check(settings.get_string('media') === '', 'Fresh settings must be solid black');
+    const loginDir = ARGV[2];
+    const loginImage = ARGV[3];
+    const loginVideo = ARGV[4];
+
     const dialog = new St.Widget({width: 1280, height: 720});
     stage.add_child(dialog);
     dialog._backgroundGroup = new Clutter.Actor();
     dialog.add_child(dialog._backgroundGroup);
     const controls = new Clutter.Actor({reactive: true});
     dialog.add_child(controls);
+
+    const gdmGroup = new St.Widget({width: 1280, height: 720});
+    stage.add_child(gdmGroup);
+    const loginDialog = new Clutter.Actor({reactive: true});
+    gdmGroup.add_child(loginDialog);
     stage.show();
 
     const shell = {
         sessionMode: new Signals(),
-        screenShield: {_dialog: dialog},
+        screenShield: {_dialog: dialog, _lockDialogGroup: gdmGroup},
         layoutManager: new Signals(),
     };
     shell.layoutManager.monitors = [{x: 0, y: 0, width: 1280, height: 720}];
-    const bg = new LockBackground(shell, stage, settings);
+    const bg = new LockBackground(shell, stage, settings, loginDir);
     try {
         check(!bg._layer, 'Desktop was modified');
+        // Greeter with no admin-published login media must stay untouched black
+        // even if a user configured private unlock-dialog media.
+        settings.set_string('media', ARGV[0]);
         shell.sessionMode.currentMode = 'unlock-dialog';
         shell.sessionMode.isGreeter = true;
         shell.sessionMode.emit('updated');
-        check(!bg._layer, 'Sign-in screen was modified');
+        check(!bg._layer, 'Sign-in screen was modified in unlock-dialog greeter state');
+        shell.sessionMode.currentMode = 'gdm';
+        shell.sessionMode.isGreeter = true;
+        shell.sessionMode.emit('updated');
+        check(!bg._layer, 'Default GDM must remain untouched solid black when no login media is published');
+        settings.set_string('media', '');
+
+        // Standard unlock-dialog lifecycle
+        shell.sessionMode.currentMode = 'unlock-dialog';
         shell.sessionMode.isGreeter = false;
         shell.sessionMode.emit('updated');
         check(dialog.get_child_at_index(1) === bg._layer && dialog.get_last_child() === controls,
@@ -87,9 +117,41 @@ function exercise(stage) {
         shell.sessionMode.currentMode = 'user';
         shell.sessionMode.emit('updated');
         check(!bg._player && !bg._dialog && !bg._signals.length, 'Playback survived unlock');
+
+        // Admin-published GDM login-screen image & video lifecycle
+        shell.layoutManager.monitors = [{x: 0, y: 0, width: 1280, height: 720}];
+        writeText(GLib.build_filenamev([loginDir, 'active']), `${loginImage}\n`);
+        shell.sessionMode.currentMode = 'gdm';
+        shell.sessionMode.isGreeter = true;
+        shell.sessionMode.emit('updated');
+        check(gdmGroup.get_child_at_index(0) === bg._layer && gdmGroup.get_last_child() === loginDialog,
+            'GDM background layer must sit strictly below LoginDialog');
+        check(bg._screens[0].get_first_child()?.style.includes(loginImage),
+            'Missing GDM login-screen picture');
+        // Late child insertion must still keep bg._layer at index 0.
+        const lateChild = new Clutter.Actor();
+        gdmGroup.insert_child_at_index(lateChild, 0);
+        check(gdmGroup.get_child_at_index(0) === bg._layer,
+            'GDM background layer did not remain at index 0 after child-added');
+        lateChild.destroy();
+
+        writeText(GLib.build_filenamev([loginDir, 'active']), `${loginVideo}\n`);
+        shell.sessionMode.emit('updated');
+        waitForFrame(bg);
+        gdmGroup.hide();
+        check(!bg._player && !bg._content, 'Hidden GDM video kept playing');
+        gdmGroup.show();
+        waitForFrame(bg);
+
+        shell.sessionMode.currentMode = 'user';
+        shell.sessionMode.isGreeter = false;
+        shell.sessionMode.emit('updated');
+        check(!bg._player && !bg._layer && !bg._signals.length,
+            'GDM background survived sign-in transition');
     } finally {
         bg.destroy();
         dialog.destroy();
+        gdmGroup.destroy();
         stage.hide();
     }
 }

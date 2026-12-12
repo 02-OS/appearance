@@ -175,6 +175,8 @@ cp -a "${root}/${variant}/shell.css" "${dest}/etc/skel/.config/gnome-shell/gnome
 
 install -Dm755 "${root}/app/02os-appearance" "${dest}/usr/local/bin/02os-appearance"
 install -Dm644 "${root}/app/02os-appearance.desktop" "${dest}/usr/share/applications/02os-appearance.desktop"
+install -Dm755 "${root}/app/02os-login-media-helper" "${dest}/usr/local/libexec/02os-login-media-helper"
+install -Dm644 "${root}/app/xyz.o2os.LoginScreenMedia.policy" "${dest}/usr/share/polkit-1/actions/xyz.o2os.LoginScreenMedia.policy"
 
 printf '%s\n' "${variant}" > "${dest}/etc/02os/appearance"
 
