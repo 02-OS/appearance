@@ -142,12 +142,54 @@ class LockMediaTests(unittest.TestCase):
         subprocess.run(["gjs", "-m", str(TESTS / "lock_video.mjs"), clip, invalid, too_long],
                        check=True, timeout=15)
 
+    def test_login_media_helper_publishes_clears_and_rejects_unsafe_inputs(self):
+        helper = runpy.run_path(str(ROOT / "app/02os-login-media-helper"))
+        login_dir = self.work / "var/lib/02os/login-screen"
+
+        img_name = self.prepare(self.image, "image")
+        res = helper["set_login_media"](self.root / img_name, login_dir, expected_uid=os.getuid())
+        self.assertTrue(res["ok"])
+        self.assertRegex(res["media"], r"^[0-9a-f]{32}\.png$")
+        self.assertEqual(login_dir.stat().st_mode & 0o777, 0o755)
+        self.assertEqual((login_dir / res["media"]).stat().st_mode & 0o777, 0o644)
+        self.assertEqual(APP["read_login_media"](login_dir)[0], res["media"])
+
+        clip_name = self.prepare(self.short_clip, "video")
+        res2 = helper["set_login_media"](self.root / clip_name, login_dir, expected_uid=os.getuid())
+        self.assertTrue(res2["ok"])
+        self.assertRegex(res2["media"], r"^[0-9a-f]{32}\.webm$")
+        self.assertFalse((login_dir / res["media"]).exists())
+        self.assertEqual(APP["read_login_media"](login_dir)[0], res2["media"])
+
+        # Reject symlink, forged magic bytes, wrong owner, and audio/long clips.
+        sym = self.work / "link.png"
+        sym.symlink_to(self.root / img_name)
+        fake_png = self.work / "fake.png"
+        fake_png.write_bytes(b"not a png at all")
+        with self.assertRaises(ValueError):
+            helper["set_login_media"](sym, login_dir, expected_uid=os.getuid())
+        with self.assertRaises(ValueError):
+            helper["set_login_media"](fake_png, login_dir, expected_uid=os.getuid())
+        with self.assertRaises(ValueError):
+            helper["set_login_media"](self.root / img_name, login_dir, expected_uid=os.getuid() + 1)
+
+        cleared = helper["clear_login_media"](login_dir)
+        self.assertEqual(cleared["media"], "")
+        self.assertEqual(APP["read_login_media"](login_dir), ("", None))
+        self.assertFalse((login_dir / res2["media"]).exists())
+
     @unittest.skipUnless(Path("/usr/lib/mutter-51/Meta-51.typelib").exists()
                          and Path("/usr/lib/gnome-shell/St-51.typelib").exists(),
                          "requires the GNOME Shell 51 test environment")
     def test_virtual_monitor_background_and_lifecycle(self):
         image = self.prepare(self.image, "image")
         video = self.prepare(self.short_clip, "video")
+        login_dir = self.work / "login-screen"
+        login_dir.mkdir(mode=0o755, parents=True, exist_ok=True)
+        login_image = self.prepare(self.image, "image")
+        login_video = self.prepare(self.short_clip, "video")
+        shutil.copy2(self.root / login_image, login_dir / login_image)
+        shutil.copy2(self.root / login_video, login_dir / login_video)
         subprocess.run(["glib-compile-schemas", "--strict", "--targetdir", self.work,
                         EXT / "schemas"], check=True)
         env = {
@@ -157,5 +199,7 @@ class LockMediaTests(unittest.TestCase):
             "GI_TYPELIB_PATH": "/usr/lib/gnome-shell:/usr/lib/mutter-51",
             "LD_LIBRARY_PATH": "/usr/lib/gnome-shell:/usr/lib/mutter-51",
         }
-        subprocess.run(["gjs", "-m", TESTS / "lock_background.mjs", image, video],
-                       env=env, check=True, timeout=20)
+        subprocess.run(
+            ["gjs", "-m", TESTS / "lock_background.mjs", image, video, str(login_dir), login_image, login_video],
+            env=env, check=True, timeout=25,
+        )

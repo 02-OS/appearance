@@ -223,7 +223,10 @@ class BackgroundTests(unittest.TestCase):
         self.assertEqual(cfg["org/gnome/desktop/background"]["picture-uri-dark"], "''")
         ext = EXTENSIONS / "02-lock-screen@02os"
         metadata = json.loads((ext / "metadata.json").read_text())
-        self.assertEqual(set(metadata["session-modes"]), {"user", "unlock-dialog"})
+        self.assertEqual(set(metadata["session-modes"]), {"user", "unlock-dialog", "gdm"})
+        gdm_cfg = configparser.ConfigParser(interpolation=None)
+        gdm_cfg.read(BASE / "dconf/gdm-00-02os-branding")
+        self.assertIn("'02-lock-screen@02os'", gdm_cfg["org/gnome/shell"]["enabled-extensions"])
         schema = ET.parse(ext / "schemas" / (metadata["settings-schema"] + ".gschema.xml"))
         self.assertEqual(schema.findtext("./schema/key[@name='media']/default"), "''")
 
