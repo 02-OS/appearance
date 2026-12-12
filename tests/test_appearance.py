@@ -955,6 +955,60 @@ class AppearanceAppTests(unittest.TestCase):
         self.assertEqual(key.get("type"), "b")
         self.assertEqual(key.findtext("default").strip(), "true")
 
+    def test_apply_enforces_no_preserve_ownership_and_safe_modes(self):
+        text = APPLY.read_text(encoding="utf-8")
+        for lineno, line in enumerate(text.splitlines(), 1):
+            stripped = line.strip()
+            if stripped.startswith("#"):
+                continue
+            if re.search(r"\bcp\s+-[a-zA-Z]*a", stripped):
+                self.assertIn(
+                    "--no-preserve=ownership",
+                    stripped,
+                    f"apply.sh:{lineno} preserves source ownership via cp -a: {stripped}",
+                )
+        with tempfile.TemporaryDirectory(prefix="02os-apply-perms-") as tmp:
+            dest = Path(tmp)
+            unrelated_schema = dest / "usr/share/glib-2.0/schemas/org.example.unrelated.gschema.xml"
+            unrelated_schema.parent.mkdir(parents=True, exist_ok=True)
+            unrelated_schema.write_text(
+                '<?xml version="1.0" encoding="UTF-8"?><schemalist></schemalist>\n',
+                encoding="utf-8",
+            )
+            unrelated_schema.chmod(0o640)
+
+            res = subprocess.run(
+                ["bash", str(APPLY), "02", str(dest)],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            self.assertEqual(unrelated_schema.stat().st_mode & 0o777, 0o640)
+            for rel in (
+                "usr/local/bin/02os-appearance",
+                "usr/local/libexec/02os-login-media-helper",
+            ):
+                self.assertEqual((dest / rel).stat().st_mode & 0o777, 0o755, rel)
+            for rel in (
+                "usr/share/polkit-1/actions/xyz.o2os.LoginScreenMedia.policy",
+                "usr/share/applications/02os-appearance.desktop",
+                "etc/02os/appearance",
+                "etc/dconf/db/local.d/00-02os",
+                "etc/dconf/db/gdm.d/00-02os-branding",
+            ):
+                self.assertEqual((dest / rel).stat().st_mode & 0o777, 0o644, rel)
+            for root_dir in (
+                dest / "usr/share/02os/appearance",
+                dest / "usr/share/gnome-shell/extensions/02-lock-screen@02os",
+                dest / "usr/share/icons/02-OS",
+            ):
+                for entry in [root_dir, *root_dir.rglob("*")]:
+                    if entry.is_symlink():
+                        continue
+                    mode = entry.stat().st_mode & 0o777
+                    self.assertEqual(mode & 0o022, 0, f"group/world writable: {entry} ({oct(mode)})")
+
 
 if __name__ == "__main__":
     unittest.main()
