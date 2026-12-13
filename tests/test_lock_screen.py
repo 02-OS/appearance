@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from unittest import mock
 
 TESTS = Path(__file__).resolve().parent
 ROOT = TESTS.parent
@@ -53,11 +54,16 @@ class LockMediaTests(unittest.TestCase):
         cls.clip = cls.fixtures / "clip.mp4"
         cls.long_clip = cls.fixtures / "long.mp4"
         cls.short_clip = cls.fixtures / "short.webm"
+        cls.login_clip = cls.fixtures / "login-test.webm"
+        cls.over_limit = cls.fixtures / "over-20.webm"
         generate(cls.image, "color=size=120x160:color=blue", "-frames:v", "1")
         generate(cls.clip, "testsrc2=size=160x90:rate=5:duration=20",
                  "-f", "lavfi", "-i", "sine=duration=20", "-c:v", "mpeg4", "-c:a", "aac")
         generate(cls.long_clip, "testsrc2=size=160x90:rate=5:duration=20.2", "-c:v", "mpeg4")
         generate(cls.short_clip, "testsrc2=size=160x90:rate=24:duration=0.5", "-c:v", "libvpx")
+        generate(cls.login_clip, "testsrc2=size=256x144:rate=24:duration=18.25",
+                 "-an", "-c:v", "libvpx", "-pix_fmt", "yuv420p")
+        generate(cls.over_limit, "color=size=32x32:rate=5:duration=20.2", "-c:v", "libvpx")
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -171,14 +177,18 @@ class LockMediaTests(unittest.TestCase):
         self.assertEqual((login_dir / res["media"]).stat().st_mode & 0o777, 0o644)
         self.assertEqual(APP["read_login_media"](login_dir)[0], res["media"])
 
-        clip_name = self.prepare(self.short_clip, "video")
-        res2 = helper["set_login_media"](self.root / clip_name, login_dir, expected_uid=os.getuid())
-        self.assertTrue(res2["ok"])
-        self.assertRegex(res2["media"], r"^[0-9a-f]{32}\.webm$")
+        for source, seconds in [(self.login_clip, 18.25), (self.clip, 20)]:
+            clip = self.root / self.prepare(source, "video")
+            result = helper["set_login_media"](clip, login_dir, expected_uid=os.getuid())
+            name, path = APP["read_login_media"](login_dir)
+            self.assertEqual(result["media"], name)
+            self.assertRegex(name, r"^[0-9a-f]{32}\.webm$")
+            self.assertEqual(path.stat().st_mode & 0o777, 0o644)
+            self.assertEqual(path.read_bytes(), clip.read_bytes())
+            self.assertEqual(float(probe(path)["format"]["duration"]), seconds)
         self.assertFalse((login_dir / res["media"]).exists())
-        self.assertEqual(APP["read_login_media"](login_dir)[0], res2["media"])
 
-        # Reject symlink, forged magic bytes, wrong owner, and audio/long clips.
+        # Reject symlinks, forged magic bytes and the wrong owner.
         sym = self.work / "link.png"
         sym.symlink_to(self.root / img_name)
         fake_png = self.work / "fake.png"
@@ -190,10 +200,47 @@ class LockMediaTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             helper["set_login_media"](self.root / img_name, login_dir, expected_uid=os.getuid() + 1)
 
+        before = {p.name: p.read_bytes() for p in login_dir.iterdir()}
+        audio = self.work / "audio.webm"
+        generate(audio, "color=size=32x32:duration=0.5", "-f", "lavfi", "-i", "sine=duration=0.5",
+                 "-c:v", "libvpx", "-c:a", "libopus")
+        damaged = self.work / "damaged.webm"
+        damaged.write_bytes(b"\x1a\x45\xdf\xa3invalid")
+        link = self.work / "link.webm"
+        link.symlink_to(clip)
+        for bad in (self.over_limit, audio, damaged, link):
+            with self.subTest(bad=bad.name), self.assertRaises(ValueError):
+                helper["set_login_media"](bad, login_dir, expected_uid=os.getuid())
+        with mock.patch("shutil.which", return_value=None), self.assertRaisesRegex(ValueError, "FFmpeg"):
+            helper["set_login_media"](clip, login_dir, expected_uid=os.getuid())
+        self.assertEqual(before, {p.name: p.read_bytes() for p in login_dir.iterdir()})
+
         cleared = helper["clear_login_media"](login_dir)
         self.assertEqual(cleared["media"], "")
         self.assertEqual(APP["read_login_media"](login_dir), ("", None))
-        self.assertFalse((login_dir / res2["media"]).exists())
+        self.assertFalse(path.exists())
+        self.assertTrue(clip.is_file())
+
+    def test_login_video_requires_approval_and_preserves_private_clip(self):
+        clip = self.root / self.prepare(self.short_clip, "video")
+        helper = ROOT / "app/02os-login-media-helper"
+        with mock.patch("os.geteuid", return_value=1000), mock.patch("shutil.which", return_value="pkexec"), \
+                mock.patch("subprocess.run", return_value=mock.Mock(returncode=126)) as publish:
+            ok, message = APP["apply_login_media"](clip, helper)
+            self.assertFalse(ok)
+            self.assertIn("cancelled", message)
+            self.assertEqual(publish.call_args.args[0], ["pkexec", str(helper), "set", str(clip)])
+        self.assertTrue(clip.is_file())
+
+    @unittest.skipUnless(shutil.which("gjs"), "requires GJS")
+    def test_cold_login_decoder_and_deadlines(self):
+        exact = self.root / self.prepare(self.clip, "video")
+        invalid = self.work / "invalid.webm"
+        invalid.write_bytes(b"broken clip")
+        env = dict(HOME=str(self.work), PATH="/usr/bin", XDG_RUNTIME_DIR=str(self.work),
+                   GST_PLUGIN_SCANNER_1_0=str(self.work / "missing-scanner"))
+        subprocess.run(["gjs", "-m", TESTS / "login_video.mjs", self.login_clip, exact,
+                        self.over_limit, self.short_clip, invalid], env=env, check=True, timeout=30)
 
     @unittest.skipUnless(Path("/usr/lib/mutter-51/Meta-51.typelib").exists()
                          and Path("/usr/lib/gnome-shell/St-51.typelib").exists(),
@@ -204,7 +251,7 @@ class LockMediaTests(unittest.TestCase):
         login_dir = self.work / "login-screen"
         login_dir.mkdir(mode=0o755, parents=True, exist_ok=True)
         login_image = self.prepare(self.image, "image")
-        login_video = self.prepare(self.short_clip, "video")
+        login_video = self.prepare(self.login_clip, "video")
         shutil.copy2(self.root / login_image, login_dir / login_image)
         shutil.copy2(self.root / login_video, login_dir / login_video)
         subprocess.run(["glib-compile-schemas", "--strict", "--targetdir", self.work,
@@ -216,7 +263,13 @@ class LockMediaTests(unittest.TestCase):
             "GI_TYPELIB_PATH": "/usr/lib/gnome-shell:/usr/lib/mutter-51",
             "LD_LIBRARY_PATH": "/usr/lib/gnome-shell:/usr/lib/mutter-51",
         }
-        subprocess.run(
-            ["gjs", "-m", TESTS / "lock_background.mjs", image, video, str(login_dir), login_image, login_video],
-            env=env, check=True, timeout=25,
-        )
+        cmd = ["gjs", "-m", TESTS / "lock_background.mjs", image, video, str(login_dir), login_image, login_video]
+        scanner = self.work / "delayed-scanner"
+        scanner.write_text('#!/bin/sh\ntouch "$HOME/scanner-called"\nexec sleep 6\n')
+        scanner.chmod(0o700)
+        cold_env = dict(env, GST_PLUGIN_SCANNER_1_0=str(scanner), GST_REGISTRY=str(self.work / "cold.bin"))
+        subprocess.run([*cmd, "cold-only"], env=cold_env, check=True, timeout=18)
+        self.assertFalse((self.work / "scanner-called").exists())
+        (login_dir / "active").unlink()
+        subprocess.run(cmd, env=env, check=True, timeout=25)
+        self.assertEqual((login_dir / login_video).read_bytes(), (self.root / login_video).read_bytes())

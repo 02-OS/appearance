@@ -19,6 +19,8 @@ Open **02 Appearance** from the app grid (`Super+A`) or launcher (`Super+/`), or
 - Interface animations, Pop Shell auto-tiling & gaps, dock hover motion, wobbly effect
 - Power & Keep Awake (prevent automatic suspend on AC/battery, prevent screen blank, screen dimming)
 
+In **Lock & Login**, choose a video under **Login Screen (After Boot)** or select **Same as Lock Screen → Apply to Login**. The latter copies the current background once. Later Super+L changes stay private. The greeter uses only the approved copy in `/var/lib/02os/login-screen`. FFmpeg runs separately from GNOME Shell. If playback fails, the sign-in prompt stays on black. Choose **Use Black** to clear the selection.
+
 **Taskbar & Dock** shows the height control for Unified Bottom and the standalone dock controls for Floating Dock and Left Rail. Turn on Auto-Hide Dock to use Smart Intellihide. Center Icons applies to the current bar. **Reset** restores the active preset, including the shared utility icons and clock defaults.
 
 **Float window into zone** keeps the remaining windows tiled. Tiling gaps use logical pixels. Changing the fixed workspace count turns off dynamic workspaces. **Keep Awake** saves the previous sleep, blanking and dimming preferences so the app or CLI can restore them later.

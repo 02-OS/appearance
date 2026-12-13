@@ -137,6 +137,7 @@ class WindowControlTests(unittest.TestCase):
 
         # No display, live session bus, real user settings or privileged helpers.
         repo = Mock()
+        self.widgets = repo
         repo.Adw.Application = Application
         repo.Adw.ApplicationWindow = Window
         repo.Gtk.Box.return_value.get_first_child.return_value = None
@@ -160,6 +161,42 @@ class WindowControlTests(unittest.TestCase):
             APP["EXT_DOCK"], APP["EXT_PANEL_LAYOUT"], APP["EXT_FLOURISH"], APP["EXT_COMPIZ"],
         ])
         self.win._sync_from_system()
+
+    def test_both_login_video_controls_request_publication_without_changing_lock(self):
+        win = self.win
+        self.widgets.Gtk.Button.return_value.connect.assert_any_call(
+            "clicked", win._choose_lock_media, "video", "login")
+        with tempfile.TemporaryDirectory() as directory:
+            win._lock_dir = Path(directory) / "lock"
+            win._login_dir = Path(directory) / "login"
+            win._lock_dir.mkdir()
+            private = win._lock_dir / ("a" * 32 + ".webm")
+            private.write_bytes(b"private")
+            win._s_lock.set_string("media", private.name)
+            win._refresh_lock_preview()
+            win._login_match_btn.set_sensitive.assert_called_with(True)
+            dialog = Mock()
+            dialog.open_finish.return_value.get_path.return_value = "source.mp4"
+            staged = win._lock_dir / ".login-staging" / ("b" * 32 + ".webm")
+
+            def prepare(source, kind, destination):
+                self.assertEqual((source, kind, destination), ("source.mp4", "video", staged.parent))
+                destination.mkdir()
+                staged.write_bytes(b"direct")
+                return staged.name
+
+            publish = Mock(return_value=(True, ""))
+            with patch.dict(APP, prepare_lock_media=prepare, apply_login_media=publish), \
+                    patch("threading.Thread") as thread:
+                thread.return_value.start.side_effect = lambda: thread.call_args.kwargs["target"]()
+                win._lock_file_chosen(dialog, None, ("video", "login"))
+                publish.assert_called_once_with(staged)
+                self.assertFalse(staged.exists())
+                win._on_match_lock_to_login(None)
+                publish.assert_called_with(private)
+                self.assertEqual(publish.call_count, 2)
+            self.assertEqual(win._s_lock.get_string("media"), private.name)
+            self.assertEqual(private.read_bytes(), b"private")
 
     def test_unified_bar_and_standalone_dock_keep_independent_centering(self):
         win = self.win
