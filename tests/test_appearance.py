@@ -342,6 +342,8 @@ class ApplyScriptTests(unittest.TestCase):
                 self.assertFalse((dest / "usr/share/gnome-background-properties/02os.xml").exists())
                 lock = dest / "usr/share/gnome-shell/extensions/02-lock-screen@02os"
                 self.assertTrue((lock / "player.js").is_file())
+                self.assertEqual((lock / "loginVideo.js").read_bytes(),
+                                 (EXTENSIONS / "02-lock-screen@02os/loginVideo.js").read_bytes())
                 if shutil.which("glib-compile-schemas"):
                     self.assertTrue((lock / "schemas/gschemas.compiled").is_file())
 
